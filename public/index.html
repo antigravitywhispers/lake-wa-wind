@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Lake WA Wind — Live Stations, Webcams &amp; Foil Forecast</title>
+    <meta
+      name="description"
+      content="One-stop Lake Washington wind dashboard for wingfoiling and windsurfing: live King County buoy, Sail Sand Point, WSDOT cameras & bridge sensors, Kirkland Marina cam, HRRR/ECMWF/GFS/HRDPS models, and Epinomo UW-WRF."
+    />
+    <meta name="theme-color" content="#0e3b4e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Lake WA Wind" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="top-bar">
+      <div class="brand">
+        <img src="/icons/icon.svg" alt="" class="brand-mark" width="32" height="32" />
+        <div class="brand-text">
+          <h1 class="brand-title">Lake WA Wind</h1>
+          <div class="brand-sub">
+            <span id="statusDot" class="status-dot"></span>
+            <span id="statusText">Loading live feeds…</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="desktop-nav" aria-label="Primary sections">
+        <button type="button" data-tab="now" class="active">Now</button>
+        <button type="button" data-tab="cams">Webcams</button>
+        <button type="button" data-tab="forecast">Forecast</button>
+        <button type="button" data-tab="buoy">Buoy &amp; Gear</button>
+      </nav>
+
+      <div class="header-controls">
+        <div class="unit-toggle" role="group" aria-label="Wind speed units">
+          <button type="button" id="unitMphBtn" class="active" data-unit="mph">mph</button>
+          <button type="button" id="unitKtBtn" data-unit="kt">kt</button>
+        </div>
+        <button type="button" id="refreshBtn" class="icon-btn" aria-label="Refresh live conditions" title="Refresh all feeds">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+        <button type="button" id="themeBtn" class="icon-btn" aria-label="Toggle dark mode" title="Toggle Day / Dusk theme">
+          <svg id="themeIcon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="demoBanner" class="demo-banner hidden" role="status">
+      <span id="demoReason">Preview mode (sample Lake Washington conditions)</span>
+      <div class="demo-pills">
+        <button type="button" class="chip-btn active" data-scenario="southerly">Southerly 14 mph</button>
+        <button type="button" class="chip-btn" data-scenario="light">Light 5 mph</button>
+        <button type="button" class="chip-btn" data-scenario="nuking">Nuking 22 mph</button>
+        <button type="button" id="retryLiveBtn" class="chip-btn">Retry Live</button>
+      </div>
+    </div>
+
+    <main class="container">
+      <!-- ==================== TAB 1: NOW ==================== -->
+      <section id="tab-now" class="tab-panel active" aria-label="Current Conditions">
+        <article class="card hero-card">
+          <div class="hero-top">
+            <div>
+              <div class="verdict-row">
+                <span id="heroVerdict" class="verdict-badge calm">Checking…</span>
+                <span id="heroSource" class="hero-station-source">Lake Washington</span>
+              </div>
+              <div class="hero-metrics">
+                <div class="hero-speed-wrap">
+                  <span id="heroSpeed" class="hero-speed mono">—</span>
+                  <span id="heroUnit" class="hero-unit">mph</span>
+                </div>
+                <div id="heroGust" class="hero-gust mono">Gusts <strong>—</strong></div>
+              </div>
+            </div>
+
+            <div class="compass-block" aria-label="Wind direction">
+              <div class="compass-dial">
+                <svg id="heroArrow" class="compass-arrow" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2L19 20L12 16L5 20L12 2Z" />
+                </svg>
+              </div>
+              <div class="compass-text">
+                <div id="heroCardinal" class="compass-cardinal mono">—</div>
+                <div id="heroDeg" class="compass-deg mono">—°</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero-meta-strip">
+            <span class="meta-pill">Air <strong id="heroAirTemp" class="mono">—</strong></span>
+            <span class="meta-pill">Lake <strong id="heroWaterTemp" class="mono">—</strong></span>
+            <span class="meta-pill" id="heroWetsuit">Baseline: <strong>8 mph foil</strong></span>
+          </div>
+
+          <div class="gear-grid" aria-label="Recommended sail, board, and wing from your quiver">
+            <div class="gear-tile">
+              <div class="gear-label">Windfoil Sail</div>
+              <div id="gearWindfoil" class="gear-size mono">—</div>
+              <div id="gearWindfoilSpec" class="gear-sub">185 lb · powered</div>
+            </div>
+            <div class="gear-tile">
+              <div class="gear-label">Windsurf Fin</div>
+              <div id="gearFin" class="gear-size mono">—</div>
+              <div id="gearFinSpec" class="gear-sub">Board match</div>
+            </div>
+            <div class="gear-tile">
+              <div class="gear-label">Wingfoil Wing</div>
+              <div id="gearWing" class="gear-size mono">—</div>
+              <div id="gearBoardPick" class="gear-sub">8 mph baseline</div>
+            </div>
+          </div>
+
+          <p id="gearNote" class="rigging-note">Loading live Lake Washington wind readings…</p>
+
+          <div id="launchBar" class="launch-bar">
+            <strong>Launch Advisor:</strong> Checking wind fetch…
+          </div>
+        </article>
+
+        <!-- Live North-to-South Lake Washington Gradient -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Live Wind Gradient (North → South)</h2>
+              <p class="card-subtitle">On-lake buoy, Sail Sand Point, WSDOT floating bridges &amp; NOAA perimeter stations</p>
+            </div>
+          </div>
+          <div id="stationList" class="station-list">
+            <div class="empty-state">Fetching live stations…</div>
+          </div>
+        </article>
+
+        <!-- Quick Glance Webcams Strip -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Quick Water Check</h2>
+              <p class="card-subtitle">Live visual whitecap check · tap to expand or open all 7 cams</p>
+            </div>
+            <button type="button" id="seeAllCamsBtn" class="btn">All 7 Cams →</button>
+          </div>
+          <div id="quickCamsGrid" class="cams-grid compact"></div>
+        </article>
+      </section>
+
+      <!-- ==================== TAB 2: WEBCAMS ==================== -->
+      <section id="tab-cams" class="tab-panel" aria-label="Live Webcams">
+        <article class="card">
+          <div class="cams-toolbar">
+            <div>
+              <h2 class="card-title">Lake Washington Webcams (7)</h2>
+              <p id="camsUpdatedText" class="card-subtitle">WSDOT bridges, Kirkland Marina Park &amp; Sail Sand Point</p>
+            </div>
+            <div class="demo-pills">
+              <button type="button" id="autoRefreshCamsBtn" class="chip-btn active">Auto-refresh 2m</button>
+              <button type="button" id="refreshCamsBtn" class="btn btn-primary">Refresh Frames</button>
+            </div>
+          </div>
+        </article>
+
+        <div id="allCamsGrid" class="cams-grid"></div>
+      </section>
+
+      <!-- ==================== TAB 3: FORECAST ==================== -->
+      <section id="tab-forecast" class="tab-panel" aria-label="Multi-Model Wind Forecast">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Multi-Model Wind Forecast</h2>
+              <p class="card-subtitle">HRRR 3km · ECMWF 9km · GFS Global · HRDPS 2.5km via Open-Meteo</p>
+            </div>
+          </div>
+
+          <div class="spot-switcher" role="group" aria-label="Lake Washington forecast spot">
+            <button type="button" class="chip-btn" data-spot="north">North (Magnuson / SSP)</button>
+            <button type="button" class="chip-btn active" data-spot="central">Central (520 / Kirkland)</button>
+            <button type="button" class="chip-btn" data-spot="south">South (I-90 / Renton)</button>
+          </div>
+
+          <div id="foilingWindows" class="windows-strip" style="margin-top: 12px;"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">36-Hour Model Comparison</h2>
+              <p class="card-subtitle">Tap any hour on the chart or table to inspect sail &amp; wing sizing</p>
+            </div>
+          </div>
+          <div id="forecastChart" class="chart-wrap"></div>
+          <div id="selectedHourBar" class="selected-hour-bar"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Hourly Model Matrix</h2>
+              <p class="card-subtitle">Color-coded to your 8 mph foiling baseline (scroll horizontally)</p>
+            </div>
+          </div>
+          <div id="modelMatrixWrap" class="matrix-scroll"></div>
+        </article>
+
+        <!-- Epinomo UW-WRF 4km High-Res Wind Map -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Epinomo · UW-WRF 4km Seattle Wind</h2>
+              <p class="card-subtitle">High-resolution Pacific Northwest mesoscale wind maps</p>
+            </div>
+          </div>
+          <div class="epinomo-controls">
+            <span style="font-size:0.78rem;font-weight:600;color:var(--ink-secondary);">Target Hour:</span>
+            <button type="button" class="chip-btn" data-epi-hour="10">10:00</button>
+            <button type="button" class="chip-btn" data-epi-hour="12">12:00</button>
+            <button type="button" class="chip-btn" data-epi-hour="14">14:00</button>
+            <button type="button" class="chip-btn" data-epi-hour="16">16:00</button>
+            <button type="button" class="chip-btn active" data-epi-hour="18">18:00</button>
+            <button type="button" class="chip-btn" data-epi-hour="20">20:00</button>
+          </div>
+          <div class="epinomo-controls">
+            <a
+              id="epinomoOpenLink"
+              class="btn btn-primary"
+              href="https://epinomo.ai/atmos/wind/pnw/seattle?hour=18&model=uw-wrf-4km&view=pictures"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open Epinomo UW-WRF (18:00) ↗
+            </a>
+            <button type="button" id="epinomoEmbedBtn" class="btn">Toggle Inline Embed</button>
+          </div>
+          <div id="epinomoFrameWrap" class="epinomo-frame-wrap hidden">
+            <iframe
+              id="epinomoIframe"
+              title="Epinomo UW-WRF 4km Seattle Wind Forecast"
+              loading="lazy"
+              referrerpolicy="no-referrer"
+            ></iframe>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== TAB 4: BUOY & GEAR ==================== -->
+      <section id="tab-buoy" class="tab-panel" aria-label="Lake Washington Buoy and Gear Calculator">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">King County Lake Washington Buoy</h2>
+              <p class="card-subtitle">Mid-lake profiling buoy meteorology &amp; surface water temperature</p>
+            </div>
+            <a
+              class="btn"
+              href="https://green2.kingcounty.gov/lake-buoy/Meteorology.aspx?Buoy=Washington"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              King County ↗
+            </a>
+          </div>
+
+          <div id="buoyStatsGrid" class="stat-grid"></div>
+          <div id="buoyChart" class="chart-wrap"></div>
+          <div id="buoyExtraNote" class="rigging-note"></div>
+        </article>
+
+        <!-- Interactive 185 lb Powered-Up Gear Calculator -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Sail &amp; Wing Sizing Calculator</h2>
+              <p class="card-subtitle">Calibrated for 185 lbs · 8 mph foiling baseline · powered-up bias</p>
+            </div>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-header">
+              <label for="calcWindSlider">Sustained Wind</label>
+              <span id="calcWindVal" class="mono">14 mph</span>
+            </div>
+            <input id="calcWindSlider" type="range" min="4" max="32" step="0.5" value="14" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-header">
+              <label for="calcGustSlider">Gust Spread (+)</label>
+              <span id="calcGustVal" class="mono">+4 mph (18 mph gusts)</span>
+            </div>
+            <input id="calcGustSlider" type="range" min="0" max="14" step="1" value="4" />
+          </div>
+
+          <div class="gear-grid">
+            <div class="gear-tile">
+              <div class="gear-label">Windfoil Sail</div>
+              <div id="calcWindfoil" class="gear-size mono">—</div>
+              <div id="calcWindfoilSpec" class="gear-sub">Powered foil</div>
+            </div>
+            <div class="gear-tile">
+              <div class="gear-label">Windsurf Fin</div>
+              <div id="calcFin" class="gear-size mono">—</div>
+              <div id="calcFinSpec" class="gear-sub">Planing fin</div>
+            </div>
+            <div class="gear-tile">
+              <div class="gear-label">Wingfoil Wing</div>
+              <div id="calcWing" class="gear-size mono">—</div>
+              <div id="calcBoardPick" class="gear-sub">Board match</div>
+            </div>
+          </div>
+          <p id="calcNote" class="rigging-note"></p>
+        </article>
+
+        <!-- Personal Quiver & Rigging Cheat Sheet -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">My Quiver &amp; Rigging Specs</h2>
+              <p class="card-subtitle">Quick parking-lot luff, mast, boom &amp; board reference</p>
+            </div>
+          </div>
+          <div id="quiverTableWrap" class="matrix-scroll"></div>
+        </article>
+
+        <!-- Direct Original Resource Directory -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Original Source Links</h2>
+              <p class="card-subtitle">One-tap access to every upstream resource</p>
+            </div>
+          </div>
+          <div id="resourceLinksGrid" class="links-grid"></div>
+        </article>
+      </section>
+    </main>
+
+    <!-- Fullscreen Camera Lightbox -->
+    <div id="camLightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Expanded webcam view">
+      <div class="lightbox-top">
+        <div>
+          <div id="lightboxTitle" style="font-weight:700;font-size:0.95rem;">Webcam</div>
+          <div id="lightboxSub" style="font-size:0.75rem;color:#9eb6c7;"></div>
+        </div>
+        <button type="button" id="lightboxClose" class="btn">Close ✕</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightboxImg" alt="Expanded live Lake Washington webcam" />
+      </div>
+      <div class="lightbox-actions">
+        <button type="button" id="lightboxPrev" class="btn">← Prev</button>
+        <button type="button" id="lightboxRefresh" class="btn">Refresh Frame</button>
+        <a id="lightboxSourceLink" class="btn" href="#" target="_blank" rel="noopener noreferrer">Open Source ↗</a>
+        <button type="button" id="lightboxNext" class="btn">Next →</button>
+      </div>
+    </div>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Mobile sections">
+      <button type="button" data-tab="now" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2" />
+        </svg>
+        <span>Now</span>
+      </button>
+      <button type="button" data-tab="cams">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+          <circle cx="12" cy="13" r="4" />
+        </svg>
+        <span>Cams</span>
+      </button>
+      <button type="button" data-tab="forecast">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+        </svg>
+        <span>Forecast</span>
+      </button>
+      <button type="button" data-tab="buoy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+        </svg>
+        <span>Buoy &amp; Gear</span>
+      </button>
+    </nav>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

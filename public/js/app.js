@@ -1,0 +1,895 @@
+import {
+  formatSpeed,
+  formatUnitLabel,
+  degToCardinal,
+  windFlowRotationDeg,
+  classifyWindTier,
+  recommendGear,
+  recommendLaunch,
+  recommendWetsuit,
+  selectPrimaryReading,
+  findFoilingWindows,
+  QUIVER_SAILS,
+  QUIVER_BOARDS,
+} from './wind-engine.js';
+import { renderMultiModelChart, renderBuoyHistoryChart } from './charts.js';
+import { buildDemoBundle } from './demo-data.js';
+
+const KIRKLAND_CAM = {
+  id: 'kirkland-marina',
+  title: 'Kirkland Marina Park Dock',
+  imageUrl: 'https://marinacam.kirklandwa.gov/jpg/image.jpg',
+  compassDirection: 'W',
+  source: 'City of Kirkland',
+  mapUrl:
+    'https://www.kirklandwa.gov/Government/Departments/Parks-and-Community-Services/Parks-Trails-and-Beaches/Boat-Launch-and-Moorage/Kirkland-Marina-Park-Dock-Camera',
+};
+
+const ORIGINAL_LINKS = [
+  { label: 'King County Lake Washington Buoy', sub: 'Meteorology & Profiles', url: 'https://green2.kingcounty.gov/lake-buoy/default.aspx' },
+  { label: 'Sail Sand Point Conditions & Cam', sub: 'Magnuson Park', url: 'https://www.sailsandpoint.org/current-conditions/' },
+  { label: 'Kirkland Marina Park Dock Cam', sub: 'City of Kirkland', url: KIRKLAND_CAM.mapUrl },
+  { label: 'Epinomo UW-WRF 4km Seattle Wind', sub: 'Mesoscale Forecast', url: 'https://epinomo.ai/atmos/wind/pnw/seattle?hour=18&model=uw-wrf-4km&view=pictures' },
+  { label: 'WSDOT Camera #1192', sub: 'SR 520 West Bridge', url: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=1192' },
+  { label: 'WSDOT Camera #1489', sub: 'Lake WA Bridge View', url: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=1489' },
+  { label: 'WSDOT Camera #1090', sub: 'Lake WA Bridge View', url: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=1090' },
+  { label: 'WSDOT Camera #9584', sub: 'Lake WA View', url: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=9584' },
+  { label: 'WSDOT Camera #9990', sub: 'Lake WA View', url: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=9990' },
+  { label: 'NOAA / NWS Renton (KRNT)', sub: 'South Lake WA METAR', url: 'https://www.weather.gov/wrh/timeseries?site=KRNT' },
+];
+
+const state = {
+  tab: 'now',
+  unit: localStorage.getItem('lww_unit') || 'mph',
+  theme: localStorage.getItem('lww_theme') || 'light',
+  spot: 'central',
+  selectedHourIdx: 0,
+  epinomoHour: 18,
+  epinomoEmbedOpen: false,
+  autoRefreshCams: true,
+  camCacheBust: Date.now(),
+  lightboxIdx: -1,
+  isDemo: false,
+  demoScenario: 'southerly',
+  data: {
+    buoy: null,
+    ssp: null,
+    wsdot: null,
+    stations: null,
+    forecast: null,
+  },
+};
+
+let camTimer = null;
+
+/* ---------- Helpers ---------- */
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatLocalTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+function formatHourLabel(iso) {
+  const m = String(iso || '').match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):/);
+  if (!m) return iso || '—';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]));
+  const day = d.toLocaleDateString('en-US', { weekday: 'short' });
+  const hr = d.toLocaleTimeString('en-US', { hour: 'numeric' });
+  return `${day} ${hr}`;
+}
+
+function miniArrowSvg(dirDeg) {
+  if (dirDeg === null || dirDeg === undefined || Number.isNaN(Number(dirDeg))) return '';
+  const rot = windFlowRotationDeg(dirDeg);
+  return `<svg class="mini-arrow" viewBox="0 0 24 24" fill="currentColor" style="transform:rotate(${rot}deg)"><path d="M12 2L19 20L12 16L5 20L12 2Z"/></svg>`;
+}
+
+function cacheBustUrl(url, stamp) {
+  if (!url) return '';
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}t=${stamp}`;
+}
+
+async function fetchJsonSafe(url, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ---------- Data Loading ---------- */
+
+async function loadAllData({ forceDemo = false } = {}) {
+  const refreshBtn = $('refreshBtn');
+  refreshBtn.classList.add('spinning');
+  $('statusText').textContent = 'Updating live feeds…';
+
+  if (forceDemo) {
+    applyDemoData(state.demoScenario, 'Preview mode (sample Lake Washington scenario)');
+    refreshBtn.classList.remove('spinning');
+    return;
+  }
+
+  const [buoy, ssp, wsdot, stations, forecast] = await Promise.all([
+    fetchJsonSafe('/api/buoy'),
+    fetchJsonSafe('/api/ssp'),
+    fetchJsonSafe('/api/wsdot'),
+    fetchJsonSafe('/api/stations'),
+    fetchJsonSafe(`/api/forecast?spot=${encodeURIComponent(state.spot)}`),
+  ]);
+
+  const anyLive = Boolean(buoy?.ok || ssp?.ok || wsdot?.ok || stations?.ok || forecast?.ok);
+
+  if (!anyLive) {
+    applyDemoData(
+      state.demoScenario,
+      'Live feeds unreachable from this network — showing sample Lake WA scenario'
+    );
+  } else {
+    state.isDemo = false;
+    state.data = { buoy, ssp, wsdot, stations, forecast };
+    $('demoBanner').classList.add('hidden');
+    $('statusDot').className = 'status-dot';
+    $('statusText').textContent = `Live · ${formatLocalTime(new Date().toISOString())}`;
+  }
+
+  state.camCacheBust = Date.now();
+  renderAll();
+  refreshBtn.classList.remove('spinning');
+}
+
+async function loadForecastSpot(spotKey) {
+  state.spot = spotKey;
+  document.querySelectorAll('[data-spot]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.spot === spotKey);
+  });
+
+  if (state.isDemo) {
+    const demo = buildDemoBundle(state.demoScenario);
+    state.data.forecast = demo.forecast;
+    renderForecast();
+    return;
+  }
+
+  const forecast = await fetchJsonSafe(`/api/forecast?spot=${encodeURIComponent(spotKey)}`);
+  if (forecast?.ok) {
+    state.data.forecast = forecast;
+    state.selectedHourIdx = 0;
+    renderForecast();
+  }
+}
+
+function applyDemoData(scenario, reasonText) {
+  state.isDemo = true;
+  state.demoScenario = scenario;
+  const demo = buildDemoBundle(scenario);
+  state.data = {
+    buoy: demo.buoy,
+    ssp: demo.ssp,
+    wsdot: demo.wsdot,
+    stations: demo.stations,
+    forecast: demo.forecast,
+  };
+  $('demoReason').textContent = reasonText;
+  $('demoBanner').classList.remove('hidden');
+  document.querySelectorAll('[data-scenario]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.scenario === scenario);
+  });
+  $('statusDot').className = 'status-dot demo';
+  $('statusText').textContent = 'Preview Mode';
+}
+
+/* ---------- Camera List Builder ---------- */
+
+function buildCameraList() {
+  const wsdotCams = (state.data.wsdot?.cameras || []).map((c) => ({
+    id: `wsdot-${c.id}`,
+    title: c.title || `WSDOT Camera #${c.id}`,
+    imageUrl: c.imageUrl,
+    compassDirection: c.compassDirection,
+    source: `WSDOT #${c.id}`,
+    mapUrl: c.mapUrl || `https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=${c.id}`,
+    type: 'image',
+  }));
+
+  const sspCamInfo = state.data.ssp?.webcam || {
+    type: 'link',
+    url: 'https://www.sailsandpoint.org/current-conditions/',
+  };
+
+  const sspCam = {
+    id: 'sail-sand-point',
+    title: 'Sail Sand Point Live Cam',
+    imageUrl: sspCamInfo.type === 'image' ? sspCamInfo.url : null,
+    iframeUrl: sspCamInfo.type === 'iframe' ? sspCamInfo.url : null,
+    compassDirection: 'E',
+    source: 'Sail Sand Point',
+    mapUrl: sspCamInfo.url || 'https://www.sailsandpoint.org/current-conditions/',
+    type: sspCamInfo.type,
+  };
+
+  return [KIRKLAND_CAM, sspCam, ...wsdotCams];
+}
+
+/* ---------- Renderers ---------- */
+
+function renderAll() {
+  renderHeroAndStations();
+  renderCams();
+  renderForecast();
+  renderBuoyTab();
+  renderCalculator();
+  renderQuiverTable();
+  renderOriginalLinks();
+}
+
+function renderHeroAndStations() {
+  const { buoy, ssp, wsdot, stations } = state.data;
+  const wsdotStations = wsdot?.weatherStations || [];
+  const areaStations = stations?.stations || [];
+
+  const primary = selectPrimaryReading({ buoy, ssp, wsdotStations, areaStations });
+
+  if (!primary) {
+    $('heroVerdict').className = 'verdict-badge calm';
+    $('heroVerdict').textContent = 'No Live Data';
+    $('heroSpeed').textContent = '—';
+    $('heroGust').innerHTML = 'Gusts <strong>—</strong>';
+    return;
+  }
+
+  const tier = classifyWindTier(primary.windMph, primary.gustMph);
+  const gear = recommendGear(primary.windMph, primary.gustMph);
+  const launch = recommendLaunch(primary.dirDeg);
+  const wetsuit = recommendWetsuit(primary.waterTempF);
+
+  $('heroVerdict').className = `verdict-badge ${tier.tier}`;
+  $('heroVerdict').textContent = tier.label;
+  $('heroSource').textContent = `${primary.name} · ${formatLocalTime(primary.timestamp)}`;
+  $('heroSpeed').textContent = formatSpeed(primary.windMph, state.unit, 1);
+  $('heroUnit').textContent = formatUnitLabel(state.unit);
+  $('heroGust').innerHTML = primary.gustMph != null
+    ? `Gusts <strong>${formatSpeed(primary.gustMph, state.unit, 1)} ${formatUnitLabel(state.unit)}</strong>`
+    : 'Gusts <strong>—</strong>';
+
+  $('heroCardinal').textContent = primary.dirCardinal || degToCardinal(primary.dirDeg);
+  $('heroDeg').textContent = primary.dirDeg != null ? `${Math.round(primary.dirDeg)}°` : '—°';
+  $('heroArrow').style.transform = `rotate(${windFlowRotationDeg(primary.dirDeg)}deg)`;
+
+  $('heroAirTemp').textContent = primary.airTempF != null ? `${Math.round(primary.airTempF)}°F` : '—';
+  $('heroWaterTemp').textContent = primary.waterTempF != null ? `${Math.round(primary.waterTempF)}°F` : '—';
+  $('heroWetsuit').innerHTML = wetsuit
+    ? `Wetsuit: <strong>${escapeHtml(wetsuit)}</strong>`
+    : 'Baseline: <strong>8 mph foil</strong>';
+
+  $('gearWindfoil').textContent = gear.windfoilSail;
+  $('gearWindfoilSpec').textContent = gear.windfoilSpec || '185 lb · powered';
+  $('gearFin').textContent = gear.windsurfFin;
+  $('gearFinSpec').textContent = gear.windsurfSpec || 'Planing reference';
+  $('gearWing').textContent = gear.wingSize;
+  $('gearBoardPick').textContent = `Board: ${gear.boardPick}`;
+  $('gearNote').textContent = gear.riggingNote;
+
+  $('launchBar').innerHTML = `
+    <strong>${escapeHtml(launch.fetchLabel)}:</strong>
+    ${escapeHtml(launch.primaryLaunches.join(' · '))} — ${escapeHtml(launch.note)}
+  `;
+
+  // Combine all live stations into a North -> South gradient list
+  const combined = [];
+
+  if (ssp?.ok && ssp.windMph != null) {
+    combined.push({
+      name: 'Sail Sand Point (Magnuson)',
+      sub: 'West Shore · North-Central Lake WA',
+      lat: 47.6852,
+      onLake: true,
+      windMph: ssp.windMph,
+      gustMph: ssp.gustMph,
+      dirDeg: ssp.dirDeg,
+      dirCardinal: ssp.dirCardinal,
+      tempF: ssp.airTempF,
+      url: ssp.sourceUrl,
+    });
+  }
+
+  for (const s of wsdotStations) {
+    combined.push({
+      name: s.name,
+      sub: s.isBridge ? 'WSDOT Floating Bridge Sensor' : 'WSDOT Roadway Sensor',
+      lat: s.lat ?? 47.62,
+      onLake: Boolean(s.isBridge),
+      windMph: s.windMph,
+      gustMph: s.gustMph,
+      dirDeg: s.dirDeg,
+      dirCardinal: s.dirCardinal,
+      tempF: s.airTempF,
+      url: 'https://wsdot.com/travel/real-time/map/',
+    });
+  }
+
+  if (buoy?.ok && buoy.latest?.windMph != null) {
+    combined.push({
+      name: 'Lake Washington Buoy',
+      sub: 'King County Mid-Lake Profiling Buoy',
+      lat: 47.6295,
+      onLake: true,
+      windMph: buoy.latest.windMph,
+      gustMph: buoy.latest.gustMph,
+      dirDeg: buoy.latest.dirDeg,
+      dirCardinal: buoy.latest.dirCardinal,
+      tempF: buoy.latest.airTempF,
+      url: buoy.sourceUrl,
+    });
+  }
+
+  for (const s of areaStations) {
+    combined.push({
+      name: s.name,
+      sub: `${s.source} · ${s.area}`,
+      lat: s.lat ?? 47.5,
+      onLake: s.id === 'KRNT',
+      windMph: s.windMph,
+      gustMph: s.gustMph,
+      dirDeg: s.dirDeg,
+      dirCardinal: s.dirCardinal,
+      tempF: s.airTempF,
+      url: s.sourceUrl,
+    });
+  }
+
+  combined.sort((a, b) => (b.lat || 0) - (a.lat || 0));
+
+  const unitLbl = formatUnitLabel(state.unit);
+  $('stationList').innerHTML = combined.length
+    ? combined
+        .map((st) => {
+          const stTier = classifyWindTier(st.windMph, st.gustMph);
+          const spd = formatSpeed(st.windMph, state.unit, 0);
+          const gst = st.gustMph != null ? `G ${formatSpeed(st.gustMph, state.unit, 0)}` : 'steady';
+          const tempStr = st.tempF != null ? ` · ${Math.round(st.tempF)}°F` : '';
+          return `
+            <a class="station-row ${st.onLake ? 'on-lake' : ''}" href="${escapeHtml(st.url)}" target="_blank" rel="noopener noreferrer">
+              <div class="station-info">
+                <div class="station-name">
+                  <span>${escapeHtml(st.name)}</span>
+                  ${st.onLake ? '<span class="tag-lake">On-Lake</span>' : ''}
+                </div>
+                <div class="station-meta">${escapeHtml(st.sub)}${escapeHtml(tempStr)}</div>
+              </div>
+              <div class="station-dir mono">
+                ${miniArrowSvg(st.dirDeg)}
+                <span>${escapeHtml(st.dirCardinal || degToCardinal(st.dirDeg))}</span>
+              </div>
+              <div class="wind-badge ${stTier.tier} mono">
+                ${spd} ${unitLbl}
+                <small>${gst}</small>
+              </div>
+            </a>
+          `;
+        })
+        .join('')
+    : '<div class="empty-state">No live stations available.</div>';
+}
+
+function renderCamCard(cam, idx) {
+  const dirBadge = cam.compassDirection
+    ? `<span class="cam-dir-badge">Looking ${escapeHtml(cam.compassDirection)}</span>`
+    : '';
+
+  let mediaInner = '';
+  if (cam.iframeUrl) {
+    mediaInner = `<iframe src="${escapeHtml(cam.iframeUrl)}" title="${escapeHtml(cam.title)}" loading="lazy" allowfullscreen></iframe>`;
+  } else if (cam.imageUrl) {
+    const src = cacheBustUrl(cam.imageUrl, state.camCacheBust);
+    mediaInner = `
+      <img
+        src="${escapeHtml(src)}"
+        alt="${escapeHtml(cam.title)}"
+        loading="lazy"
+        data-cam-idx="${idx}"
+        onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');"
+      />
+      <div class="cam-fallback hidden">
+        <strong>${escapeHtml(cam.title)}</strong>
+        <span>Frame unavailable directly — open live view on source site.</span>
+        <a class="btn" href="${escapeHtml(cam.mapUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Open Source ↗</a>
+      </div>
+    `;
+  } else {
+    mediaInner = `
+      <div class="cam-fallback">
+        <strong>${escapeHtml(cam.title)}</strong>
+        <span>Live camera frame loads via ${escapeHtml(cam.source)} when deployed online.</span>
+        <a class="btn" href="${escapeHtml(cam.mapUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Open Live Cam ↗</a>
+      </div>
+    `;
+  }
+
+  return `
+    <article class="cam-card">
+      <div class="cam-media" data-open-lightbox="${idx}">
+        ${mediaInner}
+        ${dirBadge}
+      </div>
+      <div class="cam-footer">
+        <div>
+          <div class="cam-title">${escapeHtml(cam.title)}</div>
+          <div class="cam-source">${escapeHtml(cam.source)}</div>
+        </div>
+        <a class="btn" href="${escapeHtml(cam.mapUrl)}" target="_blank" rel="noopener noreferrer">Source ↗</a>
+      </div>
+    </article>
+  `;
+}
+
+function renderCams() {
+  const cams = buildCameraList();
+  // Quick glance: Kirkland Marina + SR 520 West Bridge (#1192)
+  const quickCams = [cams[0], cams[2] || cams[1]].filter(Boolean);
+  $('quickCamsGrid').innerHTML = quickCams
+    .map((cam) => renderCamCard(cam, cams.indexOf(cam)))
+    .join('');
+
+  $('allCamsGrid').innerHTML = cams.map((cam, idx) => renderCamCard(cam, idx)).join('');
+  $('camsUpdatedText').textContent = `Frames stamped ${formatLocalTime(new Date(state.camCacheBust).toISOString())} · Courtesy of WSDOT, City of Kirkland & Sail Sand Point`;
+
+  document.querySelectorAll('[data-open-lightbox]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.openLightbox);
+      const cam = cams[idx];
+      if (cam && cam.imageUrl) openLightbox(idx);
+    });
+  });
+}
+
+function openLightbox(idx) {
+  const cams = buildCameraList();
+  const cam = cams[idx];
+  if (!cam) return;
+  state.lightboxIdx = idx;
+  $('lightboxTitle').textContent = cam.title;
+  $('lightboxSub').textContent = `${cam.source}${cam.compassDirection ? ` · Looking ${cam.compassDirection}` : ''}`;
+  $('lightboxImg').src = cam.imageUrl ? cacheBustUrl(cam.imageUrl, state.camCacheBust) : '';
+  $('lightboxSourceLink').href = cam.mapUrl;
+  $('camLightbox').classList.remove('hidden');
+}
+
+function closeLightbox() {
+  $('camLightbox').classList.add('hidden');
+  state.lightboxIdx = -1;
+}
+
+function renderForecast() {
+  const fc = state.data.forecast;
+  const models = fc?.models || [];
+  const unitLbl = formatUnitLabel(state.unit);
+
+  // 1. Foiling Windows (>= 8 mph)
+  const windows = findFoilingWindows(models, 48);
+  $('foilingWindows').innerHTML = windows.length
+    ? windows
+        .map((w) => {
+          const gear = recommendGear(w.peakWindMph, w.peakGustMph);
+          const tier = classifyWindTier(w.peakWindMph, w.peakGustMph);
+          return `
+            <div class="window-card">
+              <div>
+                <div class="window-time">${escapeHtml(formatHourLabel(w.start))} → ${escapeHtml(formatHourLabel(w.end))} (${w.hours}h)</div>
+                <div class="window-detail">
+                  Peak ${formatSpeed(w.peakWindMph, state.unit, 0)}–${formatSpeed(w.peakGustMph, state.unit, 0)} ${unitLbl} ${degToCardinal(w.dominantDirDeg)}
+                  · Sail <strong class="mono">${escapeHtml(gear.windfoilSail)}</strong> · Wing <strong class="mono">${escapeHtml(gear.wingSize)}</strong>
+                </div>
+              </div>
+              <span class="verdict-badge ${tier.tier}">${tier.shortLabel}</span>
+            </div>
+          `;
+        })
+        .join('')
+    : '<div class="empty-state">No 8+ mph foiling windows detected in the next 48 hours across models.</div>';
+
+  // 2. Interactive SVG Multi-Model Chart
+  renderMultiModelChart(
+    $('forecastChart'),
+    models,
+    state.unit,
+    state.selectedHourIdx,
+    (idx) => {
+      state.selectedHourIdx = idx;
+      renderForecast();
+    }
+  );
+
+  // Align 36 hours for selected bar & matrix
+  const basePoints = models[0]?.points || [];
+  const now = Date.now();
+  let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
+  if (startIdx < 0) startIdx = 0;
+  const hours = basePoints.slice(startIdx, startIdx + 36).map((p) => p.time);
+
+  if (!hours.length) {
+    $('selectedHourBar').innerHTML = '<span>No hourly data available.</span>';
+    $('modelMatrixWrap').innerHTML = '<div class="empty-state">Forecast matrix unavailable.</div>';
+    return;
+  }
+
+  const selIdx = Math.max(0, Math.min(state.selectedHourIdx, hours.length - 1));
+  const selTime = hours[selIdx];
+
+  // Consensus at selected hour
+  const selWinds = [];
+  const selGusts = [];
+  const selDirs = [];
+  for (const m of models) {
+    const pt = m.points?.find((p) => p.time === selTime);
+    if (pt?.windMph != null) selWinds.push(pt.windMph);
+    if (pt?.gustMph != null) selGusts.push(pt.gustMph);
+    if (pt?.dirDeg != null) selDirs.push(pt.dirDeg);
+  }
+  const avgWind = selWinds.length ? selWinds.reduce((a, b) => a + b, 0) / selWinds.length : null;
+  const avgGust = selGusts.length ? selGusts.reduce((a, b) => a + b, 0) / selGusts.length : null;
+  const selDir = selDirs.length ? selDirs[0] : null;
+  const selGear = recommendGear(avgWind, avgGust);
+
+  $('selectedHourBar').innerHTML = `
+    <div>
+      <strong>${escapeHtml(formatHourLabel(selTime))}</strong>
+      <span class="mono" style="margin-left:8px;">
+        Consensus ${formatSpeed(avgWind, state.unit, 1)} G ${formatSpeed(avgGust, state.unit, 1)} ${unitLbl} ${degToCardinal(selDir)}
+      </span>
+    </div>
+    <div class="mono">
+      Sail <strong>${escapeHtml(selGear.windfoilSail)}</strong> · Wing <strong>${escapeHtml(selGear.wingSize)}</strong>
+    </div>
+  `;
+
+  // 3. Multi-Model Matrix Table
+  const headerCells = hours
+    .map((t, i) => {
+      const m = t.match(/T(\d{2}):/);
+      const hr = m ? Number(m[1]) : 0;
+      const lbl = hr === 0 ? '12a' : hr === 12 ? '12p' : hr > 12 ? `${hr - 12}p` : `${hr}a`;
+      const dayTag = hr === 0 || i === 0 ? `<div style="font-size:0.62rem;opacity:0.75;">${formatHourLabel(t).split(' ')[0]}</div>` : '';
+      return `<th class="${i === selIdx ? 'selected-col' : ''}" data-matrix-col="${i}">${dayTag}${lbl}</th>`;
+    })
+    .join('');
+
+  const bodyRows = models
+    .map((model) => {
+      const map = new Map((model.points || []).map((p) => [p.time, p]));
+      const cells = hours
+        .map((t, i) => {
+          const pt = map.get(t);
+          if (!pt || pt.windMph == null) {
+            return `<td class="cell-wind cell-calm ${i === selIdx ? 'selected-col' : ''}" data-matrix-col="${i}">—</td>`;
+          }
+          const cTier = classifyWindTier(pt.windMph, pt.gustMph);
+          return `
+            <td class="cell-wind cell-${cTier.tier} ${i === selIdx ? 'selected-col' : ''}" data-matrix-col="${i}">
+              <div class="cell-spd mono">${formatSpeed(pt.windMph, state.unit, 0)}</div>
+              <div class="cell-gust mono">${pt.gustMph != null ? formatSpeed(pt.gustMph, state.unit, 0) : ''}</div>
+              <div>${miniArrowSvg(pt.dirDeg)}</div>
+            </td>
+          `;
+        })
+        .join('');
+      return `
+        <tr>
+          <td>
+            <strong>${escapeHtml(model.shortName)}</strong>
+            <div style="font-size:0.65rem;color:var(--ink-muted);">${escapeHtml(model.resolution || '')}</div>
+          </td>
+          ${cells}
+        </tr>
+      `;
+    })
+    .join('');
+
+  $('modelMatrixWrap').innerHTML = `
+    <table class="model-table">
+      <thead>
+        <tr>
+          <th>Model (${unitLbl})</th>
+          ${headerCells}
+        </tr>
+      </thead>
+      <tbody>${bodyRows}</tbody>
+    </table>
+  `;
+
+  $('modelMatrixWrap').querySelectorAll('[data-matrix-col]').forEach((cell) => {
+    cell.addEventListener('click', () => {
+      state.selectedHourIdx = Number(cell.dataset.matrixCol);
+      renderForecast();
+    });
+  });
+
+  updateEpinomoControls();
+}
+
+function updateEpinomoControls() {
+  const url = `https://epinomo.ai/atmos/wind/pnw/seattle?hour=${state.epinomoHour}&model=uw-wrf-4km&view=pictures`;
+  $('epinomoOpenLink').href = url;
+  $('epinomoOpenLink').textContent = `Open Epinomo UW-WRF (${String(state.epinomoHour).padStart(2, '0')}:00) ↗`;
+  document.querySelectorAll('[data-epi-hour]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.epiHour) === state.epinomoHour);
+  });
+  if (state.epinomoEmbedOpen) {
+    $('epinomoFrameWrap').classList.remove('hidden');
+    if ($('epinomoIframe').src !== url) {
+      $('epinomoIframe').src = url;
+    }
+  } else {
+    $('epinomoFrameWrap').classList.add('hidden');
+  }
+}
+
+function renderBuoyTab() {
+  const buoy = state.data.buoy;
+  const unitLbl = formatUnitLabel(state.unit);
+  const latest = buoy?.latest;
+
+  const stats = [
+    {
+      label: 'Mid-Lake Wind',
+      val: latest?.windMph != null ? `${formatSpeed(latest.windMph, state.unit, 1)} ${unitLbl}` : '—',
+    },
+    {
+      label: 'Peak Gusts',
+      val: latest?.gustMph != null ? `${formatSpeed(latest.gustMph, state.unit, 1)} ${unitLbl}` : '—',
+    },
+    {
+      label: 'Direction',
+      val: latest?.dirDeg != null ? `${latest.dirCardinal || degToCardinal(latest.dirDeg)} (${Math.round(latest.dirDeg)}°)` : '—',
+    },
+    {
+      label: 'Surface Water Temp',
+      val: buoy?.waterTempF != null ? `${buoy.waterTempF.toFixed(1)}°F` : '—',
+    },
+  ];
+
+  $('buoyStatsGrid').innerHTML = stats
+    .map(
+      (s) => `
+      <div class="stat-box">
+        <div class="stat-label">${escapeHtml(s.label)}</div>
+        <div class="stat-val mono">${escapeHtml(s.val)}</div>
+      </div>`
+    )
+    .join('');
+
+  renderBuoyHistoryChart($('buoyChart'), buoy?.history24h || [], state.unit);
+
+  const wetsuit = recommendWetsuit(buoy?.waterTempF);
+  const noteParts = [];
+  if (wetsuit) noteParts.push(`Wetsuit guide: ${wetsuit}.`);
+  if (latest?.airTempF != null) noteParts.push(`Air temp at buoy: ${Math.round(latest.airTempF)}°F.`);
+  if (latest?.pressure != null) noteParts.push(`Pressure: ${latest.pressure} hPa.`);
+  if (buoy?.note) noteParts.push(buoy.note);
+  $('buoyExtraNote').textContent = noteParts.join(' ') || 'Provisional data courtesy of King County Lake Buoy program.';
+}
+
+function renderCalculator() {
+  const windMph = Number($('calcWindSlider').value);
+  const gustSpread = Number($('calcGustSlider').value);
+  const gustMph = windMph + gustSpread;
+  const unitLbl = formatUnitLabel(state.unit);
+
+  $('calcWindVal').textContent = `${formatSpeed(windMph, state.unit, 1)} ${unitLbl}`;
+  $('calcGustVal').textContent = `+${formatSpeed(gustSpread, state.unit, 0)} ${unitLbl} (${formatSpeed(gustMph, state.unit, 0)} ${unitLbl} gusts)`;
+
+  const rec = recommendGear(windMph, gustMph);
+  $('calcWindfoil').textContent = rec.windfoilSail;
+  $('calcWindfoilSpec').textContent = rec.windfoilSpec || 'Powered foil';
+  $('calcFin').textContent = rec.windsurfFin;
+  $('calcFinSpec').textContent = rec.windsurfSpec || 'Planing fin';
+  $('calcWing').textContent = rec.wingSize;
+  $('calcBoardPick').textContent = `Board: ${rec.boardPick}`;
+  $('calcNote').textContent = rec.riggingNote;
+}
+
+function renderQuiverTable() {
+  const wrap = $('quiverTableWrap');
+  if (!wrap) return;
+  const sailRows = QUIVER_SAILS.map(
+    (s) => `
+      <tr>
+        <td><strong>${escapeHtml(s.name)}</strong></td>
+        <td class="mono">${s.luff ?? '—'}</td>
+        <td class="mono">${escapeHtml(s.mast || '—')}</td>
+        <td class="mono">${s.boom ?? '—'}</td>
+        <td style="text-align:left;">${escapeHtml(s.boomGear || '—')}</td>
+      </tr>`
+  ).join('');
+
+  const boardsList = QUIVER_BOARDS.map(
+    (b) => `<strong>${escapeHtml(b.name)}</strong> (${escapeHtml(b.role)})`
+  ).join(' · ');
+
+  wrap.innerHTML = `
+    <table class="model-table">
+      <thead>
+        <tr>
+          <th>Sail</th>
+          <th>Luff</th>
+          <th>Mast</th>
+          <th>Boom</th>
+          <th style="text-align:left;">Recommended Boom</th>
+        </tr>
+      </thead>
+      <tbody>${sailRows}</tbody>
+    </table>
+    <div style="padding:10px 12px;font-size:0.75rem;color:var(--ink-secondary);border-top:1px solid var(--border);line-height:1.5;">
+      <strong>Boards:</strong> ${boardsList}
+    </div>
+  `;
+}
+
+function renderOriginalLinks() {
+  $('resourceLinksGrid').innerHTML = ORIGINAL_LINKS.map(
+    (item) => `
+      <a class="resource-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">
+        <span>${escapeHtml(item.label)} <small style="display:block;color:var(--ink-muted);font-weight:500;">${escapeHtml(item.sub)}</small></span>
+        <span>Open ↗</span>
+      </a>
+    `
+  ).join('');
+}
+
+/* ---------- Navigation, Units, Theme & Timers ---------- */
+
+function setTab(tabName) {
+  state.tab = tabName;
+  document.querySelectorAll('.tab-panel').forEach((el) => {
+    el.classList.toggle('active', el.id === `tab-${tabName}`);
+  });
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tabName);
+  });
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function setUnit(unit) {
+  state.unit = unit === 'kt' ? 'kt' : 'mph';
+  localStorage.setItem('lww_unit', state.unit);
+  $('unitMphBtn').classList.toggle('active', state.unit === 'mph');
+  $('unitKtBtn').classList.toggle('active', state.unit === 'kt');
+  renderAll();
+}
+
+function applyTheme(theme) {
+  state.theme = theme === 'dark' ? 'dark' : 'light';
+  localStorage.setItem('lww_theme', state.theme);
+  document.documentElement.setAttribute('data-theme', state.theme);
+}
+
+function configureCamTimer() {
+  if (camTimer) clearInterval(camTimer);
+  if (state.autoRefreshCams) {
+    camTimer = setInterval(() => {
+      state.camCacheBust = Date.now();
+      renderCams();
+    }, 120_000);
+  }
+}
+
+function wireEvents() {
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setTab(btn.dataset.tab));
+  });
+
+  $('seeAllCamsBtn').addEventListener('click', () => setTab('cams'));
+
+  document.querySelectorAll('[data-unit]').forEach((btn) => {
+    btn.addEventListener('click', () => setUnit(btn.dataset.unit));
+  });
+
+  $('refreshBtn').addEventListener('click', () => loadAllData({ forceDemo: false }));
+  $('retryLiveBtn').addEventListener('click', () => loadAllData({ forceDemo: false }));
+
+  $('themeBtn').addEventListener('click', () => {
+    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+  });
+
+  document.querySelectorAll('[data-scenario]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyDemoData(btn.dataset.scenario, 'Preview mode (sample Lake Washington scenario)');
+      renderAll();
+    });
+  });
+
+  document.querySelectorAll('[data-spot]').forEach((btn) => {
+    btn.addEventListener('click', () => loadForecastSpot(btn.dataset.spot));
+  });
+
+  document.querySelectorAll('[data-epi-hour]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.epinomoHour = Number(btn.dataset.epiHour);
+      updateEpinomoControls();
+    });
+  });
+
+  $('epinomoEmbedBtn').addEventListener('click', () => {
+    state.epinomoEmbedOpen = !state.epinomoEmbedOpen;
+    updateEpinomoControls();
+  });
+
+  $('refreshCamsBtn').addEventListener('click', () => {
+    state.camCacheBust = Date.now();
+    renderCams();
+  });
+
+  $('autoRefreshCamsBtn').addEventListener('click', () => {
+    state.autoRefreshCams = !state.autoRefreshCams;
+    $('autoRefreshCamsBtn').classList.toggle('active', state.autoRefreshCams);
+    configureCamTimer();
+  });
+
+  $('calcWindSlider').addEventListener('input', renderCalculator);
+  $('calcGustSlider').addEventListener('input', renderCalculator);
+
+  // Lightbox controls
+  $('lightboxClose').addEventListener('click', closeLightbox);
+  $('camLightbox').addEventListener('click', (e) => {
+    if (e.target === $('camLightbox')) closeLightbox();
+  });
+  $('lightboxRefresh').addEventListener('click', () => {
+    state.camCacheBust = Date.now();
+    if (state.lightboxIdx >= 0) openLightbox(state.lightboxIdx);
+  });
+  $('lightboxPrev').addEventListener('click', () => {
+    const cams = buildCameraList();
+    const withImg = cams.map((c, i) => (c.imageUrl ? i : -1)).filter((i) => i >= 0);
+    if (!withImg.length) return;
+    const pos = withImg.indexOf(state.lightboxIdx);
+    const nextPos = (pos - 1 + withImg.length) % withImg.length;
+    openLightbox(withImg[nextPos]);
+  });
+  $('lightboxNext').addEventListener('click', () => {
+    const cams = buildCameraList();
+    const withImg = cams.map((c, i) => (c.imageUrl ? i : -1)).filter((i) => i >= 0);
+    if (!withImg.length) return;
+    const pos = withImg.indexOf(state.lightboxIdx);
+    const nextPos = (pos + 1) % withImg.length;
+    openLightbox(withImg[nextPos]);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeLightbox();
+  });
+}
+
+/* ---------- Boot ---------- */
+
+(function init() {
+  applyTheme(state.theme);
+  $('unitMphBtn').classList.toggle('active', state.unit === 'mph');
+  $('unitKtBtn').classList.toggle('active', state.unit === 'kt');
+  wireEvents();
+  configureCamTimer();
+
+  const params = new URLSearchParams(window.location.search);
+  const forceDemo = params.get('demo') === '1';
+  loadAllData({ forceDemo });
+})();

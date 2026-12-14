@@ -1,0 +1,16 @@
+{
+  "name": "lake-wa-wind",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One-stop mobile-first Lake Washington wind, webcam, buoy, and multi-model forecast hub tuned for wingfoiling and windsurfing.",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "dev:wrangler": "npx wrangler pages dev public --port 8788",
+    "deploy": "npx wrangler pages deploy public --project-name lake-wa-wind",
+    "test": "node tests/wind-engine.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
