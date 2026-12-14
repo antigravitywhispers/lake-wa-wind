@@ -361,12 +361,20 @@
         <button type="button" id="lightboxClose" class="btn">Close ✕</button>
       </div>
       <div class="lightbox-body">
-        <img id="lightboxImg" alt="Expanded live Lake Washington webcam" />
+        <img
+          id="lightboxImg"
+          alt="Expanded live Lake Washington webcam"
+          onerror="this.style.display='none';document.getElementById('lightboxFallback').classList.remove('hidden');"
+        />
+        <div id="lightboxFallback" class="cam-fallback hidden" style="position:static;border-radius:12px;max-width:340px;">
+          <strong id="lightboxFallbackTitle">Camera frame unavailable</strong>
+          <span>Image could not be loaded directly — open the live camera on the source site.</span>
+        </div>
       </div>
       <div class="lightbox-actions">
         <button type="button" id="lightboxPrev" class="btn">← Prev</button>
-        <button type="button" id="lightboxRefresh" class="btn">Refresh Frame</button>
-        <a id="lightboxSourceLink" class="btn" href="#" target="_blank" rel="noopener noreferrer">Open Source ↗</a>
+        <button type="button" id="lightboxRefresh" class="btn">Refresh</button>
+        <a id="lightboxSourceLink" class="btn" href="#" target="_blank" rel="noopener noreferrer">Source ↗</a>
         <button type="button" id="lightboxNext" class="btn">Next →</button>
       </div>
     </div>

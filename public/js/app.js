@@ -127,6 +127,8 @@ async function loadAllData({ forceDemo = false } = {}) {
 
   if (forceDemo) {
     applyDemoData(state.demoScenario, 'Preview mode (sample Lake Washington scenario)');
+    state.camCacheBust = Date.now();
+    renderAll();
     refreshBtn.classList.remove('spinning');
     return;
   }
@@ -471,7 +473,17 @@ function openLightbox(idx) {
   state.lightboxIdx = idx;
   $('lightboxTitle').textContent = cam.title;
   $('lightboxSub').textContent = `${cam.source}${cam.compassDirection ? ` · Looking ${cam.compassDirection}` : ''}`;
-  $('lightboxImg').src = cam.imageUrl ? cacheBustUrl(cam.imageUrl, state.camCacheBust) : '';
+  $('lightboxFallbackTitle').textContent = cam.title;
+  const img = $('lightboxImg');
+  const fb = $('lightboxFallback');
+  if (cam.imageUrl) {
+    fb.classList.add('hidden');
+    img.style.display = 'block';
+    img.src = cacheBustUrl(cam.imageUrl, state.camCacheBust);
+  } else {
+    img.style.display = 'none';
+    fb.classList.remove('hidden');
+  }
   $('lightboxSourceLink').href = cam.mapUrl;
   $('camLightbox').classList.remove('hidden');
 }
@@ -886,6 +898,7 @@ function wireEvents() {
   applyTheme(state.theme);
   $('unitMphBtn').classList.toggle('active', state.unit === 'mph');
   $('unitKtBtn').classList.toggle('active', state.unit === 'kt');
+  $('heroUnit').textContent = formatUnitLabel(state.unit);
   wireEvents();
   configureCamTimer();
 

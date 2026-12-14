@@ -49,10 +49,10 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
   maxMph = Math.ceil((maxMph + 3) / 5) * 5;
 
   const W = 720;
-  const H = 224;
+  const H = 232;
   const padL = 38;
   const padR = 14;
-  const padT = 16;
+  const padT = 24;
   const padB = 34;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -144,7 +144,7 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
       <!-- X axis -->
       ${xTicks.join('')}
       <!-- Unit corner label -->
-      <text x="${padL - 8}" y="${padT - 4}" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
+      <text x="${padL - 8}" y="11" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
       <!-- Interactive hit columns -->
       ${hitRects.join('')}
     </svg>
@@ -192,10 +192,10 @@ export function renderBuoyHistoryChart(container, history = [], unit = 'mph') {
   maxMph = Math.ceil((maxMph + 3) / 5) * 5;
 
   const W = 680;
-  const H = 190;
+  const H = 200;
   const padL = 36;
   const padR = 12;
-  const padT = 14;
+  const padT = 24;
   const padB = 30;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -255,7 +255,7 @@ export function renderBuoyHistoryChart(container, history = [], unit = 'mph') {
       }
       <polyline fill="none" stroke="#0c7c92" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${windPts.join(' ')}" />
       ${xLabels.join('')}
-      <text x="${padL - 8}" y="${padT - 3}" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
+      <text x="${padL - 8}" y="11" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
     </svg>
     <div class="chart-legend">
       <span class="legend-item"><span class="legend-swatch" style="background:#0c7c92"></span><span>Sustained Wind</span></span>
