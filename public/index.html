@@ -135,6 +135,18 @@
           </div>
         </article>
 
+        <!-- Live Lake Washington Wind Map -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Lake Washington Wind Map</h2>
+              <p class="card-subtitle">Live station speeds &amp; wind direction at a glance · tap any station</p>
+            </div>
+          </div>
+          <div id="stationMapWrap" class="map-wrap"></div>
+          <div id="mapSelectedBar" class="selected-hour-bar hidden"></div>
+        </article>
+
         <!-- Live North-to-South Lake Washington Gradient -->
         <article class="card">
           <div class="card-header">
@@ -184,27 +196,17 @@
         <article class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Multi-Model Wind Forecast</h2>
-              <p class="card-subtitle">HRRR 3km · ECMWF 9km · GFS Global · HRDPS 2.5km via Open-Meteo</p>
+              <h2 class="card-title">36-Hour Wind Forecast</h2>
+              <p class="card-subtitle">HRRR 3km · ECMWF 9km · GFS · HRDPS 2.5km · shaded by wind rating</p>
             </div>
           </div>
 
-          <div class="spot-switcher" role="group" aria-label="Lake Washington forecast spot">
+          <div class="spot-switcher" role="group" aria-label="Lake Washington forecast spot" style="margin-bottom: 12px;">
             <button type="button" class="chip-btn" data-spot="north">North (Magnuson / SSP)</button>
             <button type="button" class="chip-btn active" data-spot="central">Central (520 / Kirkland)</button>
             <button type="button" class="chip-btn" data-spot="south">South (I-90 / Renton)</button>
           </div>
 
-          <div id="foilingWindows" class="windows-strip" style="margin-top: 12px;"></div>
-        </article>
-
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">36-Hour Model Comparison</h2>
-              <p class="card-subtitle">Tap any hour on the chart or table to inspect sail &amp; wing sizing</p>
-            </div>
-          </div>
           <div id="forecastChart" class="chart-wrap"></div>
           <div id="selectedHourBar" class="selected-hour-bar"></div>
         </article>
@@ -212,8 +214,18 @@
         <article class="card">
           <div class="card-header">
             <div>
+              <h2 class="card-title">Rated Foiling Windows (8+ mph)</h2>
+              <p class="card-subtitle">Matches W1/W2 highlights &amp; rating bands above · tap a window to jump on graph</p>
+            </div>
+          </div>
+          <div id="foilingWindows" class="windows-strip"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
               <h2 class="card-title">Hourly Model Matrix</h2>
-              <p class="card-subtitle">Color-coded to your 8 mph foiling baseline (scroll horizontally)</p>
+              <p class="card-subtitle">Color-coded to the same rating bands (scroll horizontally)</p>
             </div>
           </div>
           <div id="modelMatrixWrap" class="matrix-scroll"></div>

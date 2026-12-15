@@ -873,7 +873,50 @@ a:hover {
   border-radius: var(--radius-md);
   background: var(--surface-raised);
   border: 1px solid var(--border);
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
+
+.window-card:hover {
+  border-color: var(--accent);
+}
+
+.window-card.active {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.window-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.window-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.window-badge.calm,
+.window-badge.unknown { background: #64748b; }
+.window-badge.marginal,
+.window-badge.baseline { background: #0f9d8a; }
+.window-badge.prime { background: #0284c7; }
+.window-badge.lit { background: #d97706; }
+.window-badge.storm { background: #dc2626; }
 
 .window-time {
   font-size: 0.86rem;
@@ -884,7 +927,7 @@ a:hover {
 .window-detail {
   font-size: 0.76rem;
   color: var(--ink-secondary);
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
 .chart-wrap {
@@ -903,6 +946,16 @@ a:hover {
   opacity: 0.055;
 }
 
+.chart-tier-label {
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: 0.82;
+  pointer-events: none;
+}
+
 .chart-grid-line {
   stroke: var(--border);
   stroke-width: 1;
@@ -916,8 +969,8 @@ a:hover {
 
 .chart-cursor-line {
   stroke: var(--accent);
-  stroke-width: 1.5;
-  opacity: 0.55;
+  stroke-width: 1.8;
+  opacity: 0.72;
 }
 
 .chart-axis-text {
@@ -984,6 +1037,197 @@ a:hover {
   justify-content: space-between;
   gap: 10px;
   font-size: 0.82rem;
+}
+
+.selected-hour-bar.hidden {
+  display: none;
+}
+
+/* ---------- Lake Washington Geographic Wind Map ---------- */
+
+.map-wrap {
+  width: 100%;
+  overflow: hidden;
+}
+
+.lake-map-svg {
+  width: 100%;
+  max-height: 460px;
+  height: auto;
+  display: block;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.map-land {
+  fill: #e9eff2;
+}
+
+.map-water {
+  fill: #b7dce8;
+  stroke: #79b8cc;
+  stroke-width: 1.4;
+}
+
+.map-water-sound {
+  fill: #c6e2ec;
+  stroke: #95c5d4;
+  stroke-width: 1;
+  opacity: 0.75;
+}
+
+.map-island {
+  fill: #e4ece8;
+  stroke: #79b8cc;
+  stroke-width: 1.2;
+}
+
+.map-bridge {
+  stroke: #566b78;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.7;
+}
+
+.map-city {
+  fill: #617480;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.map-island-lbl {
+  fill: #586c77;
+  font-family: var(--font-sans);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+.map-spot-lbl {
+  fill: #4f6c78;
+  font-family: var(--font-sans);
+  font-size: 8.5px;
+  font-weight: 600;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.map-compass-bg {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1.1;
+}
+
+.map-compass-n {
+  fill: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 800;
+}
+
+.map-station {
+  cursor: pointer;
+}
+
+.map-pill-bg {
+  fill: rgba(255, 255, 255, 0.95);
+  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.14));
+  transition: fill 0.15s ease;
+}
+
+.map-station.selected .map-pill-bg {
+  fill: #ffffff;
+  filter: drop-shadow(0 3px 8px rgba(12, 124, 146, 0.34));
+}
+
+.map-pill-spd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.map-pill-name {
+  fill: #334155;
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 9px;
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+}
+
+.map-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.map-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.map-leg-hint {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: 0.71rem;
+}
+
+[data-theme='dark'] .map-land {
+  fill: #13212c;
+}
+
+[data-theme='dark'] .map-water {
+  fill: #163b4d;
+  stroke: #2c6d87;
+}
+
+[data-theme='dark'] .map-water-sound {
+  fill: #143342;
+  stroke: #24576d;
+}
+
+[data-theme='dark'] .map-island {
+  fill: #182b37;
+  stroke: #2c6d87;
+}
+
+[data-theme='dark'] .map-bridge {
+  stroke: #8ea9ba;
+}
+
+[data-theme='dark'] .map-city,
+[data-theme='dark'] .map-island-lbl,
+[data-theme='dark'] .map-spot-lbl {
+  fill: #89a5b6;
+}
+
+[data-theme='dark'] .map-pill-bg {
+  fill: rgba(15, 31, 43, 0.94);
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+}
+
+[data-theme='dark'] .map-station.selected .map-pill-bg {
+  fill: #163042;
+}
+
+[data-theme='dark'] .map-pill-name {
+  fill: #cbd5e1;
 }
 
 /* Windy-style multi-model matrix */

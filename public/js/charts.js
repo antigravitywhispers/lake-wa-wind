@@ -1,10 +1,34 @@
-import { formatSpeed, formatUnitLabel, MPH_TO_KT } from './wind-engine.js';
+import {
+  formatSpeed,
+  formatUnitLabel,
+  degToCardinal,
+  windFlowRotationDeg,
+  classifyWindTier,
+  MPH_TO_KT,
+} from './wind-engine.js';
 
 const MODEL_COLORS = {
   hrrr: '#0c7c92',
   ecmwf: '#d97706',
   gfs: '#2563eb',
   hrdps: '#0f9d8a',
+};
+
+const TIER_BANDS = [
+  { key: 'baseline', min: 8, max: 11.5, label: 'Foilable', fill: 'var(--wind-baseline)', opacity: 0.09 },
+  { key: 'prime', min: 11.5, max: 16, label: 'Prime', fill: 'var(--wind-prime)', opacity: 0.10 },
+  { key: 'lit', min: 16, max: 22, label: 'Lit', fill: 'var(--wind-lit)', opacity: 0.11 },
+  { key: 'storm', min: 22, max: 60, label: 'Nuking', fill: 'var(--wind-storm)', opacity: 0.11 },
+];
+
+const TIER_HEX = {
+  calm: '#64748b',
+  marginal: '#0f9d8a',
+  baseline: '#0f9d8a',
+  prime: '#0284c7',
+  lit: '#d97706',
+  storm: '#dc2626',
+  unknown: '#64748b',
 };
 
 function formatHourShort(isoStr) {
@@ -17,9 +41,17 @@ function formatHourShort(isoStr) {
 }
 
 /**
- * Render an interactive multi-model SVG wind line chart with an 8 mph foiling baseline.
+ * Render an interactive multi-model SVG wind line chart with horizontal wind-rating bands
+ * (Foilable / Prime / Lit / Nuking) and vertical highlights linked to the Foiling Windows list.
  */
-export function renderMultiModelChart(container, models, unit = 'mph', selectedIndex = 0, onSelectHour = null) {
+export function renderMultiModelChart(
+  container,
+  models,
+  unit = 'mph',
+  selectedIndex = 0,
+  onSelectHour = null,
+  windows = []
+) {
   if (!container) return;
   const activeModels = (models || []).filter((m) => m.points && m.points.length > 0);
   if (!activeModels.length) {
@@ -27,7 +59,6 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
     return;
   }
 
-  // Align up to 36 hours starting from current local hour
   const now = Date.now();
   const basePoints = activeModels[0].points;
   let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
@@ -36,7 +67,6 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
   const hoursCount = Math.min(36, basePoints.length - startIdx);
   const times = basePoints.slice(startIdx, startIdx + hoursCount).map((p) => p.time);
 
-  // Determine Y max in mph
   let maxMph = 18;
   for (const model of activeModels) {
     for (const t of times) {
@@ -49,10 +79,10 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
   maxMph = Math.ceil((maxMph + 3) / 5) * 5;
 
   const W = 720;
-  const H = 232;
+  const H = 248;
   const padL = 38;
-  const padR = 14;
-  const padT = 24;
+  const padR = 56;
+  const padT = 28;
   const padB = 34;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -60,15 +90,64 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
   const xOf = (i) => padL + (hoursCount > 1 ? (i / (hoursCount - 1)) * plotW : plotW / 2);
   const yOf = (mph) => padT + plotH - (Math.min(mph, maxMph) / maxMph) * plotH;
 
-  // Gridlines
+  // Horizontal wind-rating zone bands matching the table/window tiers, with labels in the right gutter
+  const ratingBandsSvg = TIER_BANDS.map((band) => {
+    if (band.min >= maxMph) return '';
+    const topMph = Math.min(band.max, maxMph);
+    const yTop = yOf(topMph);
+    const yBot = yOf(band.min);
+    const h = Math.max(0, yBot - yTop);
+    if (h < 2) return '';
+    const showLabel = h >= 13;
+    const midY = (yTop + yBot) / 2 + 3;
+    return `
+      <rect x="${padL}" y="${yTop.toFixed(1)}" width="${plotW}" height="${h.toFixed(1)}" fill="${band.fill}" opacity="${band.opacity}" />
+      ${
+        showLabel
+          ? `<text x="${(W - padR + 6).toFixed(1)}" y="${midY.toFixed(1)}" text-anchor="start" fill="${band.fill}" class="chart-tier-label">${band.label}</text>`
+          : ''
+      }
+    `;
+  }).join('');
+
+  const clampedSel = Math.max(0, Math.min(selectedIndex, hoursCount - 1));
+  const chartStartTs = Date.parse(times[0]);
+  const chartEndTs = Date.parse(times[hoursCount - 1]);
+
+  // Vertical highlight brackets for Foiling Windows (W1, W2...) so chart ties directly to windows table
+  const windowHighlightsSvg = (windows || [])
+    .map((win, idx) => {
+      const wStartTs = Date.parse(win.start);
+      const wEndTs = Date.parse(win.end);
+      if (Number.isNaN(wStartTs) || Number.isNaN(wEndTs)) return '';
+      if (wEndTs < chartStartTs || wStartTs > chartEndTs) return '';
+      const sIdx = times.indexOf(win.start);
+      const eIdx = times.indexOf(win.end);
+      const i0 = sIdx !== -1 ? sIdx : 0;
+      const i1 = eIdx !== -1 ? eIdx : hoursCount - 1;
+      if (i1 < i0) return '';
+      const x0 = xOf(i0);
+      const x1 = Math.max(x0 + 14, xOf(i1));
+      const winTier = classifyWindTier(win.peakWindMph, win.peakGustMph);
+      const col = TIER_HEX[winTier.tier] || '#0f9d8a';
+      const midX = (x0 + x1) / 2;
+      const isActive = clampedSel >= i0 && clampedSel <= i1;
+      return `
+        <rect x="${x0.toFixed(1)}" y="${padT}" width="${(x1 - x0).toFixed(1)}" height="${plotH}" fill="${col}" opacity="${isActive ? '0.11' : '0.05'}" />
+        <line x1="${x0.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT}" stroke="${col}" stroke-width="${isActive ? '3.5' : '2.5'}" stroke-linecap="round" />
+        <rect x="${(midX - 15).toFixed(1)}" y="${(padT - 19).toFixed(1)}" width="30" height="15" rx="7.5" fill="${col}" opacity="${isActive ? '1' : '0.88'}" />
+        <text x="${midX.toFixed(1)}" y="${(padT - 8.5).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" font-family="var(--font-mono)">W${idx + 1}</text>
+      `;
+    })
+    .join('');
+
   const yTicks = [];
   const step = maxMph <= 25 ? 5 : 10;
   for (let v = 0; v <= maxMph; v += step) yTicks.push(v);
 
   const baselineY = yOf(8);
-  const baselineLabel = unit === 'kt' ? `8 mph (${(8 * MPH_TO_KT).toFixed(1)} kt) foil baseline` : '8 mph foil baseline';
+  const baselineLabel = unit === 'kt' ? `8 mph (${(8 * MPH_TO_KT).toFixed(1)} kt) baseline` : '8 mph baseline';
 
-  // Build polylines per model
   const modelPaths = activeModels.map((model) => {
     const color = MODEL_COLORS[model.key] || '#0c7c92';
     const byTime = new Map(model.points.map((p) => [p.time, p]));
@@ -83,7 +162,6 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
     return `<polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${coords.join(' ')}" />`;
   });
 
-  // Gust band from primary model (HRRR or first available)
   const primary = activeModels[0];
   const primaryMap = new Map(primary.points.map((p) => [p.time, p]));
   const gustCoords = [];
@@ -98,11 +176,8 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
       ? `<polyline fill="none" stroke="${MODEL_COLORS[primary.key] || '#0c7c92'}" stroke-width="1.3" stroke-dasharray="4 4" opacity="0.55" points="${gustCoords.join(' ')}" />`
       : '';
 
-  // Selected hour vertical marker
-  const clampedSel = Math.max(0, Math.min(selectedIndex, hoursCount - 1));
   const selX = xOf(clampedSel);
 
-  // X-axis tick labels every 4 hours
   const xTicks = [];
   for (let i = 0; i < hoursCount; i += 4) {
     const lbl = formatHourShort(times[i]);
@@ -111,7 +186,6 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
     );
   }
 
-  // Clickable hit columns
   const colW = plotW / Math.max(1, hoursCount);
   const hitRects = times.map((t, i) => {
     const x = xOf(i) - colW / 2;
@@ -119,9 +193,11 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
   });
 
   container.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-model wind forecast chart">
-      <!-- Foilable zone shading above 8 mph -->
-      <rect x="${padL}" y="${padT}" width="${plotW}" height="${Math.max(0, baselineY - padT).toFixed(1)}" class="chart-foil-zone" />
+    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-model wind forecast chart with wind rating zones">
+      <!-- Rating tier horizontal bands -->
+      ${ratingBandsSvg}
+      <!-- Window vertical highlights matching Foiling Windows table -->
+      ${windowHighlightsSvg}
       <!-- Horizontal gridlines -->
       ${yTicks
         .map((v) => {
@@ -135,7 +211,7 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
         .join('')}
       <!-- 8 mph foiling baseline -->
       <line x1="${padL}" y1="${baselineY.toFixed(1)}" x2="${W - padR}" y2="${baselineY.toFixed(1)}" class="chart-baseline-line" />
-      <text x="${W - padR - 4}" y="${(baselineY - 5).toFixed(1)}" text-anchor="end" class="chart-baseline-label">${baselineLabel}</text>
+      <text x="${padL + 6}" y="${(baselineY + 12).toFixed(1)}" text-anchor="start" class="chart-baseline-label">${baselineLabel}</text>
       <!-- Selected hour indicator -->
       <line x1="${selX.toFixed(1)}" y1="${padT}" x2="${selX.toFixed(1)}" y2="${H - padB}" class="chart-cursor-line" />
       <!-- Model lines -->
@@ -144,7 +220,7 @@ export function renderMultiModelChart(container, models, unit = 'mph', selectedI
       <!-- X axis -->
       ${xTicks.join('')}
       <!-- Unit corner label -->
-      <text x="${padL - 8}" y="11" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
+      <text x="${padL - 8}" y="13" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
       <!-- Interactive hit columns -->
       ${hitRects.join('')}
     </svg>
@@ -263,4 +339,269 @@ export function renderBuoyHistoryChart(container, history = [], unit = 'mph') {
       <span class="legend-item"><span class="legend-swatch legend-dashed" style="border-color:#0f9d8a"></span><span>8 mph Foil Baseline</span></span>
     </div>
   `;
+}
+
+/* ==========================================================================
+   Lake Washington Geographic Live Wind Map (Pure SVG, zero external tiles)
+   ========================================================================== */
+
+const LAKE_WA_POLY = [
+  [47.756, -122.255], [47.748, -122.274], [47.724, -122.280], [47.697, -122.274],
+  [47.685, -122.248], [47.674, -122.247], [47.658, -122.272], [47.647, -122.292],
+  [47.638, -122.276], [47.620, -122.281], [47.598, -122.285], [47.574, -122.284],
+  [47.560, -122.264], [47.554, -122.249], [47.547, -122.256], [47.526, -122.260],
+  [47.510, -122.248], [47.500, -122.226], [47.502, -122.203], [47.528, -122.204],
+  [47.543, -122.201], [47.566, -122.197], [47.585, -122.200], [47.606, -122.212],
+  [47.624, -122.228], [47.638, -122.235], [47.646, -122.228], [47.649, -122.216],
+  [47.661, -122.207], [47.676, -122.209], [47.690, -122.215], [47.705, -122.215],
+  [47.716, -122.236], [47.734, -122.249], [47.756, -122.255],
+];
+
+const MERCER_ISLAND_POLY = [
+  [47.594, -122.235], [47.588, -122.217], [47.568, -122.214],
+  [47.544, -122.218], [47.533, -122.226], [47.545, -122.243],
+  [47.568, -122.248], [47.587, -122.245], [47.594, -122.235],
+];
+
+const LAKE_UNION_POLY = [
+  [47.648, -122.342], [47.646, -122.323], [47.630, -122.328],
+  [47.626, -122.339], [47.638, -122.345], [47.648, -122.342],
+];
+
+const PUGET_SOUND_POLY = [
+  [47.785, -122.390], [47.785, -122.374], [47.700, -122.378], [47.665, -122.400],
+  [47.630, -122.368], [47.602, -122.339], [47.582, -122.356], [47.570, -122.388],
+  [47.515, -122.392], [47.435, -122.375], [47.435, -122.395], [47.785, -122.390],
+];
+
+function shortStationLabel(st) {
+  if (/sand point/i.test(st.name)) return 'Sand Pt';
+  if (/520/i.test(st.name)) return 'SR-520';
+  if (/buoy/i.test(st.name)) return 'Buoy';
+  if (/i-90|hadley|mercer/i.test(st.name)) return 'I-90';
+  if (/paine/i.test(st.name)) return 'KPAE (N)';
+  if (/renton/i.test(st.name)) return 'KRNT';
+  if (/boeing/i.test(st.name)) return 'KBFI';
+  if (/sea-tac/i.test(st.name)) return 'KSEA';
+  if (/waterfront|elliott/i.test(st.name)) return 'Elliott';
+  return st.name.split(' ')[0].slice(0, 9);
+}
+
+/**
+ * Render an interactive pure-SVG map of Lake Washington showing live station wind speed,
+ * color-coded tier, and rotated downwind direction arrow.
+ */
+export function renderStationMap(container, stations = [], unit = 'mph', selectedKey = null, onSelect = null) {
+  if (!container) return;
+  const withCoords = (stations || []).filter((s) => s.lat != null && s.lon != null);
+  const withWind = withCoords.filter((s) => s.windMph != null);
+  let valid = withWind.length ? withWind : withCoords;
+  // If live WSDOT returns many roadside sensors, prioritize on-lake & NOAA/SSP stations so the map stays uncluttered
+  if (valid.length > 11) {
+    const primary = valid.filter((s) => s.onLake || !/wsdot roadway/i.test(s.sub || ''));
+    const extras = valid.filter((s) => !primary.includes(s));
+    valid = [...primary, ...extras].slice(0, 11);
+  }
+  if (!valid.length) {
+    container.innerHTML = '<div class="empty-state">Waiting for live station coordinates…</div>';
+    return;
+  }
+
+  // Geographic viewport focused tightly on Lake Washington + Seattle/Eastside perimeter
+  const minLat = 47.438;
+  const maxLat = 47.782;
+  const minLon = -122.385;
+  const maxLon = -122.155;
+
+  const W = 520;
+  const H = 430;
+  const padX = 16;
+  const padY = 18;
+  const mapW = W - padX * 2;
+  const mapH = H - padY * 2;
+
+  const proj = (lat, lon) => {
+    const x = padX + ((lon - minLon) / (maxLon - minLon)) * mapW;
+    const y = padY + ((maxLat - lat) / (maxLat - minLat)) * mapH;
+    return [x, y];
+  };
+
+  const toPoints = (coords) =>
+    coords.map(([lat, lon]) => {
+      const [x, y] = proj(lat, lon);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+
+  // Bridge coordinates
+  const [b520x1, b520y1] = proj(47.640, -122.278);
+  const [b520x2, b520y2] = proj(47.639, -122.233);
+  const [b90x1, b90y1] = proj(47.590, -122.286);
+  const [b90x2, b90y2] = proj(47.590, -122.240);
+  const [b90ex1, b90ey1] = proj(47.584, -122.214);
+  const [b90ex2, b90ey2] = proj(47.581, -122.199);
+
+  // Subtle city / launch geography annotations
+  const landmarks = [
+    { text: 'SEATTLE', lat: 47.662, lon: -122.340, cls: 'map-city' },
+    { text: 'KIRKLAND', lat: 47.680, lon: -122.186, cls: 'map-city' },
+    { text: 'BELLEVUE', lat: 47.614, lon: -122.185, cls: 'map-city' },
+    { text: 'MERCER IS.', lat: 47.562, lon: -122.230, cls: 'map-island-lbl' },
+    { text: 'Newcastle', lat: 47.542, lon: -122.186, cls: 'map-spot-lbl' },
+  ];
+
+  // Separate north-edge regional stations (e.g. KPAE at 47.91) vs in-bounds stations
+  const placed = valid.map((st, idx) => {
+    const isNorthOffMap = st.lat > maxLat - 0.008;
+    const rawLat = Math.max(minLat + 0.006, Math.min(maxLat - 0.012, st.lat));
+    const rawLon = Math.max(minLon + 0.015, Math.min(maxLon - 0.015, st.lon));
+    const [ax, ay] = proj(rawLat, rawLon);
+    return {
+      st,
+      key: st.key || st.name,
+      idx,
+      isNorthOffMap,
+      ax,
+      ay,
+      bx: ax,
+      by: isNorthOffMap ? padY + 18 : ay,
+    };
+  });
+
+  // Deterministic gentle de-overlapping so nearby markers (like SR-520 & Mid-Lake Buoy) stay crystal clear
+  for (const p of placed) {
+    if (/buoy/i.test(p.st.name)) {
+      p.bx += 48;
+      p.by += 10;
+    } else if (/520/i.test(p.st.name)) {
+      p.bx -= 34;
+      p.by -= 12;
+    } else if (/i-90|hadley/i.test(p.st.name)) {
+      p.bx -= 34;
+      p.by += 10;
+    }
+  }
+  // Iterative collision push for any remaining overlapping pills (pills are 92x32)
+  for (let pass = 0; pass < 8; pass++) {
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i];
+        const b = placed[j];
+        const dx = b.bx - a.bx;
+        const dy = b.by - a.by;
+        const minDx = 98;
+        const minDy = 38;
+        if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+          const pushY = (minDy - Math.abs(dy)) / 2 + 2;
+          if (dy >= 0) {
+            a.by -= pushY;
+            b.by += pushY;
+          } else {
+            a.by += pushY;
+            b.by -= pushY;
+          }
+        }
+      }
+    }
+  }
+
+  // Keep badges inside SVG frame
+  for (const p of placed) {
+    p.bx = Math.max(54, Math.min(W - 54, p.bx));
+    p.by = Math.max(28, Math.min(H - 26, p.by));
+  }
+
+  const unitLbl = formatUnitLabel(unit);
+
+  const markersSvg = placed
+    .map((p) => {
+      const { st, key, ax, ay, bx, by, isNorthOffMap } = p;
+      const tier = classifyWindTier(st.windMph, st.gustMph);
+      const col = TIER_HEX[tier.tier] || '#64748b';
+      const spd = formatSpeed(st.windMph, unit, 0);
+      const gst = st.gustMph != null ? `G${formatSpeed(st.gustMph, unit, 0)}` : '';
+      const rot = windFlowRotationDeg(st.dirDeg);
+      const lbl = shortStationLabel(st);
+      const isSelected = selectedKey === key;
+      const moved = Math.hypot(bx - ax, by - ay) > 12;
+
+      return `
+        <g class="map-station ${isSelected ? 'selected' : ''}" data-map-station="${p.idx}">
+          ${
+            moved && !isNorthOffMap
+              ? `<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="${col}" stroke-width="1.3" stroke-dasharray="2 2" opacity="0.75" />`
+              : ''
+          }
+          ${
+            !isNorthOffMap
+              ? `<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="4" fill="${col}" stroke="#ffffff" stroke-width="1.6" />`
+              : ''
+          }
+          <g transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
+            <rect x="-46" y="-16" width="92" height="32" rx="10" class="map-pill-bg" stroke="${col}" stroke-width="${isSelected ? '2.6' : '1.6'}" />
+            <!-- Wind direction arrow badge -->
+            <circle cx="-30" cy="0" r="10.5" fill="${col}" />
+            ${
+              st.dirDeg != null
+                ? `<g transform="translate(-30, 0) rotate(${rot})">
+                     <path d="M0 -6.5 L4.6 5.5 L0 2.8 L-4.6 5.5 Z" fill="#ffffff" />
+                   </g>`
+                : `<circle cx="-30" cy="0" r="2.5" fill="#ffffff" />`
+            }
+            <!-- Speed & label -->
+            <text x="-14" y="-2" class="map-pill-spd" fill="${col}">${spd}${gst ? ` ${gst}` : ` ${unitLbl}`}</text>
+            <text x="-14" y="10.5" class="map-pill-name">${lbl}</text>
+          </g>
+        </g>
+      `;
+    })
+    .join('');
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" class="lake-map-svg" role="img" aria-label="Lake Washington live wind stations map">
+      <!-- Land backdrop -->
+      <rect x="0" y="0" width="${W}" height="${H}" rx="12" class="map-land" />
+      <!-- Water bodies -->
+      <polygon points="${toPoints(PUGET_SOUND_POLY)}" class="map-water-sound" />
+      <polygon points="${toPoints(LAKE_UNION_POLY)}" class="map-water" />
+      <polygon points="${toPoints(LAKE_WA_POLY)}" class="map-water" />
+      <!-- Mercer Island -->
+      <polygon points="${toPoints(MERCER_ISLAND_POLY)}" class="map-island" />
+      <!-- Floating Bridges -->
+      <line x1="${b520x1.toFixed(1)}" y1="${b520y1.toFixed(1)}" x2="${b520x2.toFixed(1)}" y2="${b520y2.toFixed(1)}" class="map-bridge" />
+      <line x1="${b90x1.toFixed(1)}" y1="${b90y1.toFixed(1)}" x2="${b90x2.toFixed(1)}" y2="${b90y2.toFixed(1)}" class="map-bridge" />
+      <line x1="${b90ex1.toFixed(1)}" y1="${b90ey1.toFixed(1)}" x2="${b90ex2.toFixed(1)}" y2="${b90ey2.toFixed(1)}" class="map-bridge" />
+      <!-- Geographic labels -->
+      ${landmarks
+        .map((lm) => {
+          const [x, y] = proj(lm.lat, lm.lon);
+          return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" class="${lm.cls}">${lm.text}</text>`;
+        })
+        .join('')}
+      <!-- Compass North Indicator -->
+      <g transform="translate(${W - 26}, 26)">
+        <circle r="13" class="map-compass-bg" />
+        <path d="M0 -8 L3.5 3 L0 1 L-3.5 3 Z" fill="var(--accent)" />
+        <text y="10" text-anchor="middle" class="map-compass-n">N</text>
+      </g>
+      <!-- Live Station Markers -->
+      ${markersSvg}
+    </svg>
+    <div class="map-legend">
+      <span class="map-leg-item"><span class="map-dot" style="background:#64748b"></span>&lt;8</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#0f9d8a"></span>8–11 Foil</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#0284c7"></span>12–16 Prime</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#d97706"></span>16–22 Lit</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#dc2626"></span>22+ Nuking</span>
+      <span class="map-leg-hint">Arrow = wind flow · tap marker</span>
+    </div>
+  `;
+
+  if (typeof onSelect === 'function') {
+    container.querySelectorAll('[data-map-station]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const idx = Number(el.dataset.mapStation);
+        if (placed[idx]) onSelect(placed[idx].st);
+      });
+    });
+  }
 }

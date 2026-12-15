@@ -12,7 +12,7 @@ import {
   QUIVER_SAILS,
   QUIVER_BOARDS,
 } from './wind-engine.js';
-import { renderMultiModelChart, renderBuoyHistoryChart } from './charts.js';
+import { renderMultiModelChart, renderBuoyHistoryChart, renderStationMap } from './charts.js';
 import { buildDemoBundle } from './demo-data.js';
 
 const KIRKLAND_CAM = {
@@ -45,6 +45,7 @@ const state = {
   theme: localStorage.getItem('lww_theme') || 'light',
   spot: 'central',
   selectedHourIdx: 0,
+  selectedMapStationKey: null,
   epinomoHour: 18,
   epinomoEmbedOpen: false,
   autoRefreshCams: true,
@@ -305,9 +306,11 @@ function renderHeroAndStations() {
 
   if (ssp?.ok && ssp.windMph != null) {
     combined.push({
+      key: 'ssp',
       name: 'Sail Sand Point (Magnuson)',
       sub: 'West Shore · North-Central Lake WA',
       lat: 47.6852,
+      lon: -122.2533,
       onLake: true,
       windMph: ssp.windMph,
       gustMph: ssp.gustMph,
@@ -320,9 +323,11 @@ function renderHeroAndStations() {
 
   for (const s of wsdotStations) {
     combined.push({
+      key: s.id || `wsdot-${s.name}`,
       name: s.name,
       sub: s.isBridge ? 'WSDOT Floating Bridge Sensor' : 'WSDOT Roadway Sensor',
       lat: s.lat ?? 47.62,
+      lon: s.lon ?? null,
       onLake: Boolean(s.isBridge),
       windMph: s.windMph,
       gustMph: s.gustMph,
@@ -335,9 +340,11 @@ function renderHeroAndStations() {
 
   if (buoy?.ok && buoy.latest?.windMph != null) {
     combined.push({
+      key: 'kc-buoy',
       name: 'Lake Washington Buoy',
       sub: 'King County Mid-Lake Profiling Buoy',
       lat: 47.6295,
+      lon: -122.2564,
       onLake: true,
       windMph: buoy.latest.windMph,
       gustMph: buoy.latest.gustMph,
@@ -350,9 +357,11 @@ function renderHeroAndStations() {
 
   for (const s of areaStations) {
     combined.push({
+      key: s.id || s.name,
       name: s.name,
       sub: `${s.source} · ${s.area}`,
       lat: s.lat ?? 47.5,
+      lon: s.lon ?? null,
       onLake: s.id === 'KRNT',
       windMph: s.windMph,
       gustMph: s.gustMph,
@@ -366,6 +375,49 @@ function renderHeroAndStations() {
   combined.sort((a, b) => (b.lat || 0) - (a.lat || 0));
 
   const unitLbl = formatUnitLabel(state.unit);
+
+  // Interactive Lake Washington Live Wind Map
+  const mapSelectedBar = $('mapSelectedBar');
+  const renderMapAndBar = () => {
+    renderStationMap(
+      $('stationMapWrap'),
+      combined,
+      state.unit,
+      state.selectedMapStationKey,
+      (st) => {
+        state.selectedMapStationKey =
+          state.selectedMapStationKey === st.key ? null : st.key;
+        renderMapAndBar();
+      }
+    );
+
+    const selSt = combined.find((s) => s.key === state.selectedMapStationKey);
+    if (selSt && mapSelectedBar) {
+      const selGear = recommendGear(selSt.windMph, selSt.gustMph);
+      const selSpd = formatSpeed(selSt.windMph, state.unit, 1);
+      const selGust = selSt.gustMph != null ? ` G ${formatSpeed(selSt.gustMph, state.unit, 1)}` : '';
+      const selDir = selSt.dirCardinal || degToCardinal(selSt.dirDeg);
+      const selTemp = selSt.tempF != null ? ` · ${Math.round(selSt.tempF)}°F` : '';
+      mapSelectedBar.classList.remove('hidden');
+      mapSelectedBar.innerHTML = `
+        <div>
+          <strong>${escapeHtml(selSt.name)}</strong>
+          <span class="mono" style="margin-left:8px;">
+            ${selSpd}${selGust} ${unitLbl} ${escapeHtml(selDir)}${escapeHtml(selTemp)}
+          </span>
+        </div>
+        <div class="mono" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span>Foil <strong>${escapeHtml(selGear.windfoilSail)}</strong></span>
+          <a href="${escapeHtml(selSt.url)}" target="_blank" rel="noopener noreferrer">Source ↗</a>
+        </div>
+      `;
+    } else if (mapSelectedBar) {
+      mapSelectedBar.classList.add('hidden');
+      mapSelectedBar.innerHTML = '';
+    }
+  };
+  renderMapAndBar();
+
   $('stationList').innerHTML = combined.length
     ? combined
         .map((st) => {
@@ -512,47 +564,82 @@ function renderForecast() {
   const models = fc?.models || [];
   const unitLbl = formatUnitLabel(state.unit);
 
-  // 1. Foiling Windows (>= 8 mph)
+  // Align 36 hours for chart, selected bar, window highlights & matrix
+  const basePoints = models[0]?.points || [];
+  const now = Date.now();
+  let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
+  if (startIdx < 0) startIdx = 0;
+  const hours = basePoints.slice(startIdx, startIdx + 36).map((p) => p.time);
+  const selIdx = hours.length ? Math.max(0, Math.min(state.selectedHourIdx, hours.length - 1)) : 0;
+
+  // 1. Foiling Windows (>= 8 mph) linked to chart W1/W2 brackets
   const windows = findFoilingWindows(models, 48);
+
+  // 2. Interactive SVG Multi-Model Chart (at top of Forecast tab with rating bands + W1/W2 highlights)
+  renderMultiModelChart(
+    $('forecastChart'),
+    models,
+    state.unit,
+    selIdx,
+    (idx) => {
+      state.selectedHourIdx = idx;
+      renderForecast();
+    },
+    windows
+  );
+
+  // 3. Rated Foiling Windows cards linked directly to W1/W2 markers above
+  const chartStartTs = hours.length ? Date.parse(hours[0]) : 0;
+  const chartEndTs = hours.length ? Date.parse(hours[hours.length - 1]) : 0;
+
   $('foilingWindows').innerHTML = windows.length
     ? windows
-        .map((w) => {
+        .map((w, idx) => {
           const gear = recommendGear(w.peakWindMph, w.peakGustMph);
           const tier = classifyWindTier(w.peakWindMph, w.peakGustMph);
+          const wStartTs = Date.parse(w.start);
+          const wEndTs = Date.parse(w.end);
+          const inChart =
+            hours.length > 0 &&
+            !Number.isNaN(wStartTs) &&
+            !Number.isNaN(wEndTs) &&
+            wEndTs >= chartStartTs &&
+            wStartTs <= chartEndTs;
+          const sIdx = hours.indexOf(w.start);
+          const eIdx = hours.indexOf(w.end);
+          const pIdx = w.peakTime ? hours.indexOf(w.peakTime) : -1;
+          const i0 = inChart ? (sIdx !== -1 ? sIdx : 0) : -1;
+          const i1 = inChart ? (eIdx !== -1 ? eIdx : hours.length - 1) : -1;
+          const jumpIdx = pIdx !== -1 ? pIdx : i0;
+          const isActive = inChart && selIdx >= i0 && selIdx <= i1;
           return `
-            <div class="window-card">
+            <button type="button" class="window-card ${isActive ? 'active' : ''}" data-window-jump="${jumpIdx}">
               <div>
-                <div class="window-time">${escapeHtml(formatHourLabel(w.start))} → ${escapeHtml(formatHourLabel(w.end))} (${w.hours}h)</div>
+                <div class="window-head">
+                  <span class="window-badge ${tier.tier} mono">W${idx + 1}</span>
+                  <span class="window-time">${escapeHtml(formatHourLabel(w.start))} → ${escapeHtml(formatHourLabel(w.end))} (${w.hours}h)</span>
+                </div>
                 <div class="window-detail">
                   Peak ${formatSpeed(w.peakWindMph, state.unit, 0)}–${formatSpeed(w.peakGustMph, state.unit, 0)} ${unitLbl} ${degToCardinal(w.dominantDirDeg)}
                   · Sail <strong class="mono">${escapeHtml(gear.windfoilSail)}</strong> · Wing <strong class="mono">${escapeHtml(gear.wingSize)}</strong>
                 </div>
               </div>
               <span class="verdict-badge ${tier.tier}">${tier.shortLabel}</span>
-            </div>
+            </button>
           `;
         })
         .join('')
     : '<div class="empty-state">No 8+ mph foiling windows detected in the next 48 hours across models.</div>';
 
-  // 2. Interactive SVG Multi-Model Chart
-  renderMultiModelChart(
-    $('forecastChart'),
-    models,
-    state.unit,
-    state.selectedHourIdx,
-    (idx) => {
-      state.selectedHourIdx = idx;
-      renderForecast();
-    }
-  );
-
-  // Align 36 hours for selected bar & matrix
-  const basePoints = models[0]?.points || [];
-  const now = Date.now();
-  let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
-  if (startIdx < 0) startIdx = 0;
-  const hours = basePoints.slice(startIdx, startIdx + 36).map((p) => p.time);
+  $('foilingWindows').querySelectorAll('[data-window-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const jumpIdx = Number(btn.dataset.windowJump);
+      if (jumpIdx >= 0 && jumpIdx < hours.length) {
+        state.selectedHourIdx = jumpIdx;
+        renderForecast();
+      }
+    });
+  });
 
   if (!hours.length) {
     $('selectedHourBar').innerHTML = '<span>No hourly data available.</span>';
@@ -560,7 +647,6 @@ function renderForecast() {
     return;
   }
 
-  const selIdx = Math.max(0, Math.min(state.selectedHourIdx, hours.length - 1));
   const selTime = hours[selIdx];
 
   // Consensus at selected hour

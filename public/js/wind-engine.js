@@ -517,6 +517,7 @@ export function findFoilingWindows(models = [], maxHoursAhead = 48) {
         current = {
           start: pt.time,
           end: pt.time,
+          peakTime: pt.time,
           peakWindMph: pt.avgWind,
           peakGustMph: pt.avgGust,
           dominantDirDeg: pt.dirDeg,
@@ -526,6 +527,7 @@ export function findFoilingWindows(models = [], maxHoursAhead = 48) {
         current.end = pt.time;
         current.hours += 1;
         if (pt.avgWind > current.peakWindMph) {
+          current.peakTime = pt.time;
           current.peakWindMph = pt.avgWind;
           current.peakGustMph = pt.avgGust;
           current.dominantDirDeg = pt.dirDeg;
