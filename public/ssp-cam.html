@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sail Sand Point Live Webcam</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #0d1d29;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #camRoot {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #camRoot iframe,
+      #camRoot img,
+      #camRoot video {
+        width: 100% !important;
+        height: 100% !important;
+        max-width: 100% !important;
+        max-height: 100% !important;
+        object-fit: cover;
+        border: 0;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="camRoot"></div>
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var id = (params.get('i') || '').replace(/[^A-Za-z0-9_-]/g, '');
+        var embed = (params.get('e') || '').replace(/[^A-Za-z0-9_-]/g, '');
+        var type = (params.get('t') || '7').replace(/[^A-Za-z0-9_-]/g, '');
+        if (!id || !embed) return;
+
+        window.timelapseview_options = window.timelapseview_options || {};
+        window.timelapseview_options[id] = { e: embed, t: type };
+
+        var s = document.createElement('script');
+        s.src = 'https://webcam.io/s/widget-v1_03.load.js?i=' + encodeURIComponent(id);
+        s.async = true;
+        document.getElementById('camRoot').appendChild(s);
+      })();
+    </script>
+  </body>
+</html>

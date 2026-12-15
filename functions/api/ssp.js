@@ -2,6 +2,7 @@ import {
   jsonResponse,
   fetchWithTimeout,
   cardinalToDeg,
+  degToCardinal,
   toNumber,
 } from './_lib.js';
 
@@ -14,10 +15,10 @@ const FORECAST_WIDGET_RE =
   /sailflow|iwindsurf|ikitesurf|windalert|weatherflow|tempestwx|windguru|windfinder|windy\.com\/embed|forecast|widget\.weather|meteoblue/i;
 
 const WEBCAM_HOST_RE =
-  /youtube|youtu\.be|ipcamlive|earthcam|angelcam|ozolio|hdontap|nest\.com|video\.nest|verkada|webcam|stream|vimeo|twitch|sensr|weatherstem|brownrice|cam2|netcam|axis|skylinewebcams|rtsp|hls|m3u8|mjpg|mjpeg/i;
+  /youtube|youtu\.be|ipcamlive|earthcam|angelcam|ozolio|hdontap|nest\.com|video\.nest|verkada|webcam\.io|webcam|stream|vimeo|twitch|sensr|weatherstem|brownrice|cam2|netcam|axis|skylinewebcams|rtsp|hls|m3u8|mjpg|mjpeg/i;
 
 const IGNORE_IMG_RE =
-  /logo|facebook|instagram|twitter|icon|avatar|cropped-|ssp-facebook|badge|spinner|gravatar|emoji|wp-includes|flag|donate|sponsor|partner/i;
+  /logo|facebook|instagram|twitter|icon|avatar|cropped-|ssp-facebook|badge|spinner|gravatar|emoji|wp-includes|flag|donate|sponsor|partner|lockup/i;
 
 function normalizeUrl(raw, base = 'https://www.sailsandpoint.org', { preserveHttp = false } = {}) {
   if (!raw) return null;
@@ -38,31 +39,23 @@ function normalizeUrl(raw, base = 'https://www.sailsandpoint.org', { preserveHtt
 
 function toEmbeddableUrl(url) {
   if (!url) return null;
-  // YouTube watch / live / embed / short / channel
   const yt = url.match(/(?:youtube\.com\/(?:watch\?v=|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
   if (yt) return { type: 'iframe', url: `https://www.youtube.com/embed/${yt[1]}?autoplay=0&mute=1` };
   const ytCh = url.match(/youtube\.com\/channel\/(UC[A-Za-z0-9_-]+)/);
   if (ytCh) return { type: 'iframe', url: `https://www.youtube.com/embed/live_stream?channel=${ytCh[1]}&autoplay=0&mute=1` };
 
-  // Nest Cam live share link -> embeddable player URL
   const nest = url.match(/video\.nest\.com\/(?:embedded\/)?live\/([A-Za-z0-9_-]+)/i);
   if (nest) return { type: 'iframe', url: `https://video.nest.com/embedded/live/${nest[1]}?autoplay=0` };
 
-  // Direct image snapshot or MJPEG
   if (/\.(?:jpg|jpeg|png|webp|mjpg|mjpeg)(?:\?|$)/i.test(url) || /jpg\/image|axis-cgi\/jpg|snapshot/i.test(url)) {
     return { type: 'image', url };
   }
-
-  // Direct HTML5 / HLS video
   if (/\.(?:m3u8|mp4)(?:\?|$)/i.test(url)) {
     return { type: 'video', url };
   }
-
-  // Known embeddable webcam iframe players
-  if (/ipcamlive|angelcam|ozolio|hdontap|earthcam|skylinewebcams|vimeo\.com\/video|player\.vimeo|weatherstem|brownrice|cam2|netcam|verkada|sensr/i.test(url)) {
+  if (/ipcamlive|angelcam|ozolio|hdontap|earthcam|skylinewebcams|vimeo\.com\/video|player\.vimeo|weatherstem|brownrice|cam2|netcam|verkada|sensr|webcam\.io/i.test(url)) {
     return { type: 'iframe', url };
   }
-
   return null;
 }
 
@@ -70,6 +63,38 @@ function isForecastWidgetUrl(url) {
   if (!url) return false;
   if (/webcam|cam\b|livecam|video|stream|snapshot/i.test(url)) return false;
   return FORECAST_WIDGET_RE.test(url);
+}
+
+/**
+ * Extract webcam.io widget config (`timelapseview_options["<widgetKey>"] = {"e":"<embedId>","t":"<type>"}`).
+ */
+export function extractWebcamIoWidget(html) {
+  const optMatch = html.match(
+    /timelapseview_options\s*\[\s*["']([A-Za-z0-9_-]+)["']\s*\]\s*=\s*\{([^}]+)\}/i
+  );
+  if (!optMatch) return null;
+  const widgetKey = optMatch[1];
+  const body = optMatch[2];
+  const eMatch = body.match(/["']?e["']?\s*:\s*["']([A-Za-z0-9_-]+)["']/i);
+  if (!eMatch) return null;
+  const tMatch = body.match(/["']?t["']?\s*:\s*["']([A-Za-z0-9_-]+)["']/i);
+  return {
+    provider: 'webcam.io',
+    widgetKey,
+    embedId: eMatch[1],
+    embedType: tMatch ? tMatch[1] : '7',
+  };
+}
+
+/**
+ * Extract Sail Sand Point's live Weather.com PWS endpoint (`KWASEATT232`) published in its page script.
+ */
+export function extractSspPwsUrl(html) {
+  const unescaped = html.replace(/\\\//g, '/').replace(/&amp;/g, '&');
+  const m = unescaped.match(
+    /https:\/\/api\.weather\.com\/v2\/pws\/observations\/current\?[^"'`\s)]+/i
+  );
+  return m ? m[0] : null;
 }
 
 export function extractSspEmbeds(html) {
@@ -80,7 +105,7 @@ export function extractSspEmbeds(html) {
   let fallbackLink = null;
   let followSspPageUrl = null;
 
-  // 1. Collect all iframe URLs (including WordPress/Elementor lazy-loaded data-src attributes)
+  // 1. Collect all iframe URLs (separating SailFlow forecast table from webcam iframes)
   const iframeTags = [...html.matchAll(/<iframe\b[^>]*>/gi)].map((m) => m[0]);
   const nonForecastIframes = [];
 
@@ -108,7 +133,21 @@ export function extractSspEmbeds(html) {
     webcam = conv || { type: 'iframe', url: preferredCamIframe };
   }
 
-  // 2. Check <video> / <source> tags and raw HLS/MP4/MJPEG URLs anywhere in HTML/scripts
+  // 2. Check for webcam.io JS widget (Sail Sand Point's live camera provider)
+  const webcamIo = extractWebcamIoWidget(html);
+  if (!webcam && webcamIo) {
+    webcam = {
+      type: 'iframe',
+      provider: 'webcam.io',
+      widgetKey: webcamIo.widgetKey,
+      embedId: webcamIo.embedId,
+      embedType: webcamIo.embedType,
+      url: `/ssp-cam.html?i=${encodeURIComponent(webcamIo.widgetKey)}&e=${encodeURIComponent(webcamIo.embedId)}&t=${encodeURIComponent(webcamIo.embedType)}`,
+      pageUrl: SSP_URL,
+    };
+  }
+
+  // 3. Check <video> / <source> tags and raw HLS/MP4 URLs
   if (!webcam) {
     const videoAttrMatches = [
       ...unescaped.matchAll(/<(?:video|source)\b[^>]*\b(?:src|data-src)=["']([^"']+)["']/gi),
@@ -132,7 +171,7 @@ export function extractSspEmbeds(html) {
     }
   }
 
-  // 3. Check for YouTube / Nest / IPCamLive / Ozolio / HDonTap / Angelcam URLs anywhere in HTML or Elementor JSON
+  // 4. Check for YouTube / Nest / IPCamLive / Ozolio / HDonTap / Angelcam URLs anywhere in HTML or JSON
   if (!webcam) {
     const playerPatterns = [
       /https?:\/\/(?:www\.)?(?:youtube\.com\/(?:embed\/|live\/|watch\?v=|channel\/UC[A-Za-z0-9_-]+)|youtu\.be\/[A-Za-z0-9_-]{11})[^\s"'<>\\]*/i,
@@ -153,12 +192,11 @@ export function extractSspEmbeds(html) {
     }
   }
 
-  // 4. Inspect "WEBCAM LIVE FEED" / camera links — convert embeddable targets or schedule 1-hop follow on sailsandpoint.org
+  // 5. Inspect "WEBCAM LIVE FEED" links
   const linkMatches = [...html.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
   for (const m of linkMatches) {
     const text = m[2].replace(/<[^>]+>/g, '').trim();
-    const rawHref = m[1];
-    const url = normalizeUrl(rawHref, 'https://www.sailsandpoint.org', { preserveHttp: true });
+    const url = normalizeUrl(m[1], 'https://www.sailsandpoint.org', { preserveHttp: true });
     if (!url || isForecastWidgetUrl(url)) continue;
 
     const looksLikeCamLink = /webcam|live\s*feed|camera/i.test(text) || /webcam|live-?feed/i.test(url);
@@ -178,24 +216,15 @@ export function extractSspEmbeds(html) {
     }
   }
 
-  // 5. Check for webcam snapshot <img> tags (both keyword-matched and images near "WEBCAM" in HTML)
+  // 6. Check direct webcam snapshot <img> tags
   if (!webcam) {
-    const imgTags = [...html.matchAll(/<img\b[^>]*>/gi)];
-    const webcamTextIdx = html.search(/webcam\s*live\s*feed|live\s*webcam|webcam/i);
-
-    for (const match of imgTags) {
-      const tag = match[0];
-      const pos = match.index ?? -1;
-      const nearWebcamHeading = webcamTextIdx !== -1 && pos > webcamTextIdx - 400 && pos < webcamTextIdx + 2400;
+    const imgTags = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+    for (const tag of imgTags) {
       const attrs = [...tag.matchAll(/\b(?:data-lazy-src|data-src|data-orig-src|src)=["']([^"']+)["']/gi)];
       for (const a of attrs) {
         const url = normalizeUrl(a[1], 'https://www.sailsandpoint.org', { preserveHttp: true });
         if (!url || IGNORE_IMG_RE.test(url) || isForecastWidgetUrl(url)) continue;
-        const looksLikeCamImg =
-          /webcam|cam|live|snap|ozolio|axis|jpg\/image|mjpg|mjpeg|current\.jpg|latest\.jpg|weatherlink|ambient|reolink|unifi/i.test(
-            `${url} ${tag}`
-          );
-        if (looksLikeCamImg || nearWebcamHeading) {
+        if (/webcam|cam|live|snap|ozolio|axis|jpg\/image|mjpg|mjpeg|current\.jpg|latest\.jpg|weatherlink|ambient/i.test(`${url} ${tag}`)) {
           if (!discovered.images.includes(url)) discovered.images.push(url);
           webcam = { type: 'image', url, proxyUrl: '/api/cam-proxy?id=ssp' };
           break;
@@ -205,20 +234,80 @@ export function extractSspEmbeds(html) {
     }
   }
 
-  // If webcam is an image, attach proxyUrl so HTTP or Referer-restricted cameras load cleanly over HTTPS
   if (webcam && webcam.type === 'image' && !webcam.proxyUrl) {
     webcam.proxyUrl = '/api/cam-proxy?id=ssp';
   }
 
   return {
-    webcam: webcam ? { ...webcam, discovered } : { type: 'link', url: fallbackLink || discovered.links[0] || SSP_URL, discovered },
+    webcam: webcam
+      ? { ...webcam, discovered }
+      : { type: 'link', url: fallbackLink || discovered.links[0] || SSP_URL, discovered },
+    webcamIo,
     hasDirectEmbed: Boolean(webcam),
     followSspPageUrl,
     forecastEmbed,
   };
 }
 
-function parseSspConditions(html) {
+/**
+ * Upgrade webcam.io widget to direct latest JPEG snapshot if accessible on assets1.webcam.io;
+ * otherwise keep the exact embedded webcam.io widget frame (/ssp-cam.html).
+ */
+async function resolveWebcamIoBestView(webcam, webcamIo) {
+  if (!webcamIo?.embedId) return webcam;
+  const candidates = [
+    `https://assets1.webcam.io/w/${webcamIo.embedId}/latest_hd.jpg`,
+    `https://assets1.webcam.io/w/${webcamIo.embedId}/latest.jpg`,
+  ];
+  for (const imgUrl of candidates) {
+    try {
+      const res = await fetchWithTimeout(imgUrl, { method: 'HEAD' }, 3500);
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.startsWith('image/')) {
+        return {
+          ...webcam,
+          type: 'image',
+          url: imgUrl,
+          proxyUrl: '/api/cam-proxy?id=ssp',
+          widgetUrl: webcam.url,
+          timelapseUrl: `https://webcam.io/webcams/${webcamIo.embedId}`,
+        };
+      }
+    } catch {
+      // Fall through to next candidate or widget iframe
+    }
+  }
+  return webcam;
+}
+
+async function fetchSspPwsWeather(pwsUrl) {
+  if (!pwsUrl) return null;
+  try {
+    const res = await fetchWithTimeout(pwsUrl, {}, 6500);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const obs = data?.observations?.[0];
+    if (!obs) return null;
+    const imp = obs.imperial || {};
+    const windMph = toNumber(imp.windSpeed);
+    const gustMph = toNumber(imp.windGust);
+    const airTempF = toNumber(imp.temp);
+    const dirDeg = toNumber(obs.winddir);
+    return {
+      stationCode: obs.stationID || 'KWASEATT232',
+      airTempF,
+      windMph,
+      gustMph,
+      dirDeg,
+      dirCardinal: degToCardinal(dirDeg),
+      timestamp: obs.obsTimeUtc || obs.obsTimeLocal || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseSspConditionsFallback(html) {
   const plain = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -245,52 +334,25 @@ function parseSspConditions(html) {
   };
 }
 
-function extractDebugInfo(html) {
-  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)]
-    .map((m) => m[0])
-    .filter((t) => !/logo|facebook|instagram|icon|avatar|emoji|gravatar|wp-includes/i.test(t))
-    .slice(0, 20);
-
-  const scripts = [...html.matchAll(/<script\b[^>]*src=["']([^"']+)["'][^>]*>/gi)]
-    .map((m) => m[1])
-    .filter((s) => !/wp-includes|jquery|elementor|woocommerce|gtag|google-analytics|facebook|translate/i.test(s))
-    .slice(0, 25);
-
-  const inlineScripts = [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
-    .map((m) => m[1].trim())
-    .filter((s) => /webcam|cam|wind|temp|gust|stream|video|sailflow|weather|ozolio|nest|ipcam|angelcam|hdontap|youtube|live|fetch|ajax/i.test(s))
-    .map((s) => s.slice(0, 500))
-    .slice(0, 8);
-
-  const snippets = [];
-  for (const re of [/CURRENT CONDITIONS/gi, /WEBCAM/gi, /modelTable/gi]) {
-    let m;
-    let count = 0;
-    while ((m = re.exec(html)) !== null && count < 3) {
-      const start = Math.max(0, m.index - 200);
-      const end = Math.min(html.length, m.index + 800);
-      snippets.push(html.slice(start, end).replace(/\s+/g, ' '));
-      count++;
-    }
-  }
-
-  return { htmlLength: html.length, imgs, scripts, inlineScripts, snippets };
-}
-
-export async function onRequestGet(context) {
-  const reqUrl = context?.request?.url ? new URL(context.request.url) : null;
-  const debug = reqUrl?.searchParams.get('debug') === '1';
-
+export async function onRequestGet() {
   try {
     const res = await fetchWithTimeout(SSP_URL, {}, 8000);
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
     const html = await res.text();
-    const parsed = parseSspConditions(html);
-    let { webcam, hasDirectEmbed, followSspPageUrl, forecastEmbed } = extractSspEmbeds(html);
+    const pwsUrl = extractSspPwsUrl(html);
+    const fallbackParsed = parseSspConditionsFallback(html);
+    let { webcam, webcamIo, hasDirectEmbed, followSspPageUrl, forecastEmbed } = extractSspEmbeds(html);
 
-    // If WEBCAM LIVE FEED links to a separate sailsandpoint.org page (e.g. /webcam/), follow 1 hop to extract the embed
+    // Fetch live KWASEATT232 weather & probe webcam.io snapshot in parallel
+    const [pwsWeather, resolvedWebcam] = await Promise.all([
+      fetchSspPwsWeather(pwsUrl),
+      webcamIo ? resolveWebcamIoBestView(webcam, webcamIo) : Promise.resolve(webcam),
+    ]);
+    webcam = resolvedWebcam;
+
+    // If WEBCAM LIVE FEED links to a separate sailsandpoint.org page, follow 1 hop
     if (!hasDirectEmbed && followSspPageUrl) {
       try {
         const subRes = await fetchWithTimeout(followSspPageUrl, {}, 6500);
@@ -298,10 +360,9 @@ export async function onRequestGet(context) {
           const subHtml = await subRes.text();
           const sub = extractSspEmbeds(subHtml);
           if (sub.hasDirectEmbed) {
-            webcam = {
-              ...sub.webcam,
-              pageUrl: followSspPageUrl,
-            };
+            webcam = sub.webcamIo
+              ? await resolveWebcamIoBestView(sub.webcam, sub.webcamIo)
+              : { ...sub.webcam, pageUrl: followSspPageUrl };
           }
           if (!forecastEmbed && sub.forecastEmbed) {
             forecastEmbed = sub.forecastEmbed;
@@ -312,22 +373,28 @@ export async function onRequestGet(context) {
       }
     }
 
+    const conditions = pwsWeather || fallbackParsed;
+
     return jsonResponse(
       {
         ok: true,
         source: 'Sail Sand Point',
-        stationId: 'SSP',
+        stationId: pwsWeather?.stationCode || 'KWASEATT232',
         name: 'Sail Sand Point (Magnuson Park)',
         lat: 47.6852,
         lon: -122.2533,
         sourceUrl: SSP_URL,
-        ...parsed,
+        airTempF: conditions.airTempF ?? null,
+        windMph: conditions.windMph ?? null,
+        gustMph: conditions.gustMph ?? null,
+        dirCardinal: conditions.dirCardinal ?? null,
+        dirDeg: conditions.dirDeg ?? null,
+        timestamp: pwsWeather?.timestamp || new Date().toISOString(),
         webcam,
         forecastEmbed,
-        ...(debug ? { debug: extractDebugInfo(html) } : {}),
         fetchedAt: new Date().toISOString(),
       },
-      { status: 200, maxAge: debug ? 0 : 120 }
+      { status: 200, maxAge: 120 }
     );
   } catch (err) {
     return jsonResponse(

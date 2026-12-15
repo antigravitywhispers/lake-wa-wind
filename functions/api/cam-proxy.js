@@ -45,28 +45,41 @@ async function discoverKirklandImageUrl() {
   return null;
 }
 
-async function discoverSspImageUrl() {
+async function discoverSspImageUrls() {
+  const urls = [];
   try {
     const res = await fetchWithTimeout(SSP_URL, {}, 7500);
-    if (!res.ok) return null;
+    if (!res.ok) return urls;
     const html = await res.text();
     const found = extractSspEmbeds(html);
+    if (found.webcamIo?.embedId) {
+      urls.push(
+        `https://assets1.webcam.io/w/${found.webcamIo.embedId}/latest_hd.jpg`,
+        `https://assets1.webcam.io/w/${found.webcamIo.embedId}/latest.jpg`
+      );
+    }
     if (found.webcam?.type === 'image' && found.webcam.url) {
-      return found.webcam.url;
+      urls.push(found.webcam.url);
     }
     if (!found.hasDirectEmbed && found.followSspPageUrl) {
       const subRes = await fetchWithTimeout(found.followSspPageUrl, {}, 6500);
       if (subRes.ok) {
         const subFound = extractSspEmbeds(await subRes.text());
+        if (subFound.webcamIo?.embedId) {
+          urls.push(
+            `https://assets1.webcam.io/w/${subFound.webcamIo.embedId}/latest_hd.jpg`,
+            `https://assets1.webcam.io/w/${subFound.webcamIo.embedId}/latest.jpg`
+          );
+        }
         if (subFound.webcam?.type === 'image' && subFound.webcam.url) {
-          return subFound.webcam.url;
+          urls.push(subFound.webcam.url);
         }
       }
     }
   } catch {
     // Ignore scrape error
   }
-  return null;
+  return urls;
 }
 
 export async function onRequestGet(context) {
@@ -102,8 +115,12 @@ export async function onRequestGet(context) {
   }
 
   if (id === 'ssp') {
-    const discovered = await discoverSspImageUrl();
-    const img = discovered ? await fetchImage(discovered, 'https://www.sailsandpoint.org/') : null;
+    const candidates = await discoverSspImageUrls();
+    let img = null;
+    for (const candidateUrl of candidates) {
+      img = await fetchImage(candidateUrl, 'https://www.sailsandpoint.org/');
+      if (img) break;
+    }
     if (!img) {
       return new Response('Sail Sand Point camera image unavailable', {
         status: 502,

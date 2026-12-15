@@ -17,7 +17,7 @@ import {
   QUIVER_BOARDS,
 } from '../public/js/wind-engine.js';
 import { buildDemoBundle } from '../public/js/demo-data.js';
-import { extractSspEmbeds } from '../functions/api/ssp.js';
+import { extractSspEmbeds, extractSspPwsUrl } from '../functions/api/ssp.js';
 
 test('unit conversions (mph, kph, kt) and compass formatting', () => {
   assert.equal(Math.round(mphToKt(10) * 10) / 10, 8.7);
@@ -123,13 +123,25 @@ test('multi-model foiling window detection finds upcoming >= 8 mph windows with 
   assert.ok(Boolean(windows[0].peakTime));
 });
 
-test('SSP extractor separates WeatherFlow forecast embed from Nest/YouTube/image webcam', () => {
+test('SSP extractor separates SailFlow forecast embed from webcam.io widget and extracts KWASEATT232 PWS URL', () => {
   const html = `
-    <iframe src="https://widgets.weatherflow.com/forecast/12345"></iframe>
-    <a href="https://video.nest.com/live/AbCdEf1234">WEBCAM LIVE FEED</a>
+    <script type="text/javascript">window.timelapseview_options=window.timelapseview_options || {};window.timelapseview_options["gZmtA"] = {"e":"90lQN9","t":"7"};</script>
+    <script src="https://webcam.io/s/widget-v1_03.load.js?i=gZmtA" async></script>
+    <iframe src="https://widgets.sailflow.com/widgets/web/modelTable?spot_id=116695&units_wind=mph"></iframe>
+    <script>
+      async function loadWeather() {
+        const response = await fetch('https://api.weather.com/v2/pws/observations/current?stationId=KWASEATT232&format=json&units=e&apiKey=testkey123');
+      }
+    </script>
   `;
   const res = extractSspEmbeds(html);
-  assert.equal(res.forecastEmbed?.url, 'https://widgets.weatherflow.com/forecast/12345');
+  assert.equal(res.forecastEmbed?.url, 'https://widgets.sailflow.com/widgets/web/modelTable?spot_id=116695&units_wind=mph');
   assert.equal(res.webcam?.type, 'iframe');
-  assert.equal(res.webcam?.url, 'https://video.nest.com/embedded/live/AbCdEf1234?autoplay=0');
+  assert.equal(res.webcam?.provider, 'webcam.io');
+  assert.equal(res.webcam?.embedId, '90lQN9');
+  assert.equal(res.webcam?.url, '/ssp-cam.html?i=gZmtA&e=90lQN9&t=7');
+  assert.equal(
+    extractSspPwsUrl(html),
+    'https://api.weather.com/v2/pws/observations/current?stationId=KWASEATT232&format=json&units=e&apiKey=testkey123'
+  );
 });
