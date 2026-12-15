@@ -9,6 +9,8 @@ import {
   recommendWetsuit,
   selectPrimaryReading,
   findFoilingWindows,
+  assessReadingFreshness,
+  summarizeNext3Hours,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_BOARDS,
@@ -281,6 +283,19 @@ function renderHeroAndStations() {
   $('heroSpeed').textContent = formatSpeed(primary.windMph, state.unit, 1);
   $('heroUnit').textContent = unitLbl;
 
+  // Reading staleness & validity bar
+  const freshness = assessReadingFreshness(primary.timestamp, primary.sourceType);
+  const freshnessEl = $('heroFreshnessBar');
+  if (freshnessEl) {
+    freshnessEl.className = `freshness-bar ${freshness.status}`;
+    freshnessEl.innerHTML = `
+      <span class="freshness-dot"></span>
+      <span class="freshness-age"><strong>${escapeHtml(freshness.ageText)}</strong></span>
+      <span class="freshness-sep">·</span>
+      <span class="freshness-valid">${escapeHtml(freshness.validityText)}</span>
+    `;
+  }
+
   if (primary.gustMph != null) {
     const srcTag = primary.gustSource
       ? ` <span class="gust-src">(${escapeHtml(primary.gustSource)})</span>`
@@ -311,6 +326,47 @@ function renderHeroAndStations() {
     <strong>${escapeHtml(launch.fetchLabel)}:</strong>
     ${escapeHtml(launch.primaryLaunches.join(' · '))} — ${escapeHtml(launch.note)}
   `;
+
+  // Brief 3-hour multi-model forecast summary on Now tab
+  const next3hEl = $('heroNext3h');
+  const brief3h = summarizeNext3Hours(state.data.forecast?.models || []);
+  if (next3hEl) {
+    if (brief3h && brief3h.hours.length) {
+      const rangeStr =
+        brief3h.minWindMph != null && brief3h.maxWindMph != null
+          ? `${formatSpeed(brief3h.minWindMph, state.unit, 0)}–${formatSpeed(brief3h.maxWindMph, state.unit, 0)} ${unitLbl}`
+          : '';
+      next3hEl.classList.remove('hidden');
+      next3hEl.innerHTML = `
+        <div class="brief-3h-head">
+          <div class="brief-3h-title">
+            <strong>Next 3h Forecast</strong>
+            <span class="brief-3h-trend">${escapeHtml(brief3h.trend)}${rangeStr ? ` · ${escapeHtml(rangeStr)} ${escapeHtml(brief3h.dominantCardinal)}` : ''}</span>
+          </div>
+          <button type="button" id="brief3hMoreBtn" class="brief-3h-link">36h Forecast →</button>
+        </div>
+        <div class="brief-3h-grid">
+          ${brief3h.hours
+            .map((h) => {
+              const hrLabel = formatHourLabel(h.time).replace(/^[A-Za-z]+\s+/, '');
+              return `
+                <div class="brief-3h-item ${h.tier.tier}">
+                  <div class="brief-3h-hr">${escapeHtml(hrLabel)}</div>
+                  <div class="brief-3h-spd mono">${formatSpeed(h.avgWindMph, state.unit, 0)} <small>G${formatSpeed(h.avgGustMph, state.unit, 0)}</small> ${unitLbl}</div>
+                  <div class="brief-3h-dir mono">${miniArrowSvg(h.dirDeg)} ${escapeHtml(h.dirCardinal)}</div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+      const moreBtn = $('brief3hMoreBtn');
+      if (moreBtn) moreBtn.addEventListener('click', () => setTab('forecast'));
+    } else {
+      next3hEl.classList.add('hidden');
+      next3hEl.innerHTML = '';
+    }
+  }
 
   // Combine all live stations into a North -> South gradient list
   const combined = [];

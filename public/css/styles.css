@@ -610,6 +610,180 @@ a:hover {
   font-weight: 700;
 }
 
+/* ---------- Reading Freshness & Brief 3-Hour Forecast ---------- */
+
+.freshness-bar {
+  margin-top: 10px;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+}
+
+.freshness-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wind-calm);
+  flex-shrink: 0;
+}
+
+.freshness-bar.fresh {
+  border-color: color-mix(in srgb, var(--wind-baseline) 38%, var(--border));
+  background: color-mix(in srgb, var(--wind-baseline-bg) 55%, var(--surface));
+}
+
+.freshness-bar.fresh .freshness-dot {
+  background: var(--wind-baseline);
+}
+
+.freshness-bar.aging {
+  border-color: color-mix(in srgb, var(--wind-lit) 45%, var(--border));
+  background: color-mix(in srgb, var(--wind-lit-bg) 55%, var(--surface));
+}
+
+.freshness-bar.aging .freshness-dot {
+  background: var(--wind-lit);
+}
+
+.freshness-bar.stale {
+  border-color: color-mix(in srgb, var(--wind-storm) 55%, var(--border));
+  background: var(--wind-storm-bg);
+  color: var(--wind-storm);
+}
+
+.freshness-bar.stale .freshness-dot {
+  background: var(--wind-storm);
+}
+
+.freshness-bar.stale .freshness-age strong {
+  color: var(--wind-storm);
+}
+
+.freshness-sep {
+  opacity: 0.55;
+}
+
+.brief-3h {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.brief-3h.hidden {
+  display: none;
+}
+
+.brief-3h-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.brief-3h-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+
+.brief-3h-trend {
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.brief-3h-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.brief-3h-link:hover {
+  text-decoration: underline;
+}
+
+.brief-3h-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.brief-3h-item {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.brief-3h-item.marginal,
+.brief-3h-item.baseline {
+  border-color: color-mix(in srgb, var(--wind-baseline) 45%, var(--border));
+  background: color-mix(in srgb, var(--wind-baseline-bg) 55%, var(--surface));
+}
+
+.brief-3h-item.prime {
+  border-color: color-mix(in srgb, var(--wind-prime) 45%, var(--border));
+  background: color-mix(in srgb, var(--wind-prime-bg) 55%, var(--surface));
+}
+
+.brief-3h-item.lit {
+  border-color: color-mix(in srgb, var(--wind-lit) 45%, var(--border));
+  background: color-mix(in srgb, var(--wind-lit-bg) 55%, var(--surface));
+}
+
+.brief-3h-item.storm {
+  border-color: color-mix(in srgb, var(--wind-storm) 45%, var(--border));
+  background: color-mix(in srgb, var(--wind-storm-bg) 55%, var(--surface));
+}
+
+.brief-3h-hr {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.brief-3h-spd {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.brief-3h-spd small {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.brief-3h-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
 /* ---------- Live Station Gradient (N -> S) ---------- */
 
 .station-list {

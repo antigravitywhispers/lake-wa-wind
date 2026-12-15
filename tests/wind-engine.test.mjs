@@ -12,6 +12,8 @@ import {
   recommendWetsuit,
   selectPrimaryReading,
   findFoilingWindows,
+  assessReadingFreshness,
+  summarizeNext3Hours,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_BOARDS,
@@ -144,4 +146,48 @@ test('SSP extractor separates SailFlow forecast embed from webcam.io widget and 
     extractSspPwsUrl(html),
     'https://api.weather.com/v2/pws/observations/current?stationId=KWASEATT232&format=json&units=e&apiKey=testkey123'
   );
+});
+
+// Verify reading freshness classifies age and remaining validity across feed cadences.
+test('assessReadingFreshness reports staleness and validity window', () => {
+  const now = Date.parse('2026-12-15T20:00:00Z');
+  const cases = [
+    { minsAgo: 5, sourceType: 'buoy', expectedStatus: 'fresh', expectedStale: false, expectedRem: 15 },
+    { minsAgo: 15, sourceType: 'buoy', expectedStatus: 'aging', expectedStale: false, expectedRem: 5 },
+    { minsAgo: 32, sourceType: 'buoy', expectedStatus: 'stale', expectedStale: true, expectedRem: 0 },
+    { minsAgo: 45, sourceType: 'nws', expectedStatus: 'aging', expectedStale: false, expectedRem: 15 },
+    { minsAgo: 70, sourceType: 'nws', expectedStatus: 'stale', expectedStale: true, expectedRem: 0 },
+  ];
+  for (const tc of cases) {
+    const ts = new Date(now - tc.minsAgo * 60_000).toISOString();
+    const res = assessReadingFreshness(ts, tc.sourceType, now);
+    assert.equal(res.status, tc.expectedStatus);
+    assert.equal(res.isStale, tc.expectedStale);
+    assert.equal(res.remainingMinutes, tc.expectedRem);
+  }
+});
+
+// Verify 3-hour forecast summary computes consensus hours and building/easing/steady trend.
+test('summarizeNext3Hours computes 3-hour consensus and wind trend', () => {
+  const now = Date.parse('2026-12-15T16:00:00Z');
+  const makeModel = (winds) => ({
+    key: 'm',
+    points: winds.map((w, i) => ({
+      time: new Date(now + i * 3600_000).toISOString(),
+      windMph: w,
+      gustMph: w + 4,
+      dirDeg: 190,
+    })),
+  });
+  const cases = [
+    { winds: [10, 12, 15, 16], expectedTrend: 'Building' },
+    { winds: [16, 14, 11, 10], expectedTrend: 'Easing' },
+    { winds: [13, 13.5, 13.8, 14], expectedTrend: 'Holding steady' },
+  ];
+  for (const tc of cases) {
+    const out = summarizeNext3Hours([makeModel(tc.winds)], now);
+    assert.equal(out.hours.length, 3);
+    assert.equal(out.trend, tc.expectedTrend);
+    assert.equal(out.dominantCardinal, 'S');
+  }
 });

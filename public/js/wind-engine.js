@@ -397,6 +397,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
   if (buoy?.ok && buoy.latest?.windMph != null) {
     candidates.push({
       priority: 1,
+      sourceType: 'buoy',
       name: 'Lake WA Buoy (Mid-Lake)',
       shortName: 'Lake Buoy',
       windMph: buoy.latest.windMph,
@@ -412,6 +413,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
   if (ssp?.ok && ssp.windMph != null) {
     candidates.push({
       priority: 2,
+      sourceType: 'ssp',
       name: 'Sail Sand Point',
       shortName: 'SSP',
       windMph: ssp.windMph,
@@ -420,7 +422,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
       dirCardinal: ssp.dirCardinal || degToCardinal(ssp.dirDeg),
       airTempF: ssp.airTempF ?? null,
       waterTempF: buoy?.waterTempF ?? null,
-      timestamp: ssp.fetchedAt,
+      timestamp: ssp.timestamp || ssp.fetchedAt,
     });
   }
 
@@ -428,6 +430,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
   if (bridge) {
     candidates.push({
       priority: 3,
+      sourceType: 'wsdot',
       name: bridge.name,
       shortName: /520/i.test(bridge.name) ? 'SR-520' : /90/i.test(bridge.name) ? 'I-90' : 'Bridge',
       windMph: bridge.windMph,
@@ -445,6 +448,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
   if (renton) {
     candidates.push({
       priority: 4,
+      sourceType: renton.id === 'NOAA-9447130' ? 'coops' : 'nws',
       name: renton.name,
       shortName: renton.id,
       windMph: renton.windMph,
@@ -569,4 +573,140 @@ export function findFoilingWindows(models = [], maxHoursAhead = 48) {
   if (current) windows.push(current);
 
   return windows.slice(0, 4);
+}
+
+/**
+ * Typical observation validity windows (minutes) by station feed cadence.
+ */
+export const READING_VALIDITY_MINUTES = {
+  buoy: 20,
+  ssp: 15,
+  wsdot: 20,
+  coops: 15,
+  nws: 60,
+  default: 20,
+};
+
+function formatDurationMinutes(mins) {
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+/**
+ * Assess how stale a live wind reading is and how much of its validity window remains.
+ */
+export function assessReadingFreshness(timestamp, sourceType = 'default', nowMs = Date.now()) {
+  const validForMinutes = READING_VALIDITY_MINUTES[sourceType] ?? READING_VALIDITY_MINUTES.default;
+  const obsMs = timestamp ? Date.parse(timestamp) : NaN;
+  if (Number.isNaN(obsMs)) {
+    return {
+      status: 'unknown',
+      isStale: false,
+      ageMinutes: null,
+      validForMinutes,
+      remainingMinutes: null,
+      ageText: 'Age unknown',
+      validityText: `Typical window: ${validForMinutes}m`,
+      summary: `Observation time unavailable · Typical window ${validForMinutes}m`,
+    };
+  }
+
+  const ageMinutes = Math.max(0, Math.round((nowMs - obsMs) / 60_000));
+  const remainingMinutes = Math.max(0, validForMinutes - ageMinutes);
+  const isStale = ageMinutes > validForMinutes;
+  const status = isStale
+    ? 'stale'
+    : ageMinutes > Math.floor(validForMinutes * 0.65)
+      ? 'aging'
+      : 'fresh';
+
+  const ageText = ageMinutes < 1 ? 'Just now' : `${formatDurationMinutes(ageMinutes)} old`;
+  const validityText = isStale
+    ? `Expired (${formatDurationMinutes(ageMinutes - validForMinutes)} past ${validForMinutes}m window)`
+    : remainingMinutes === 0
+      ? `Refresh due now (${validForMinutes}m window)`
+      : `Valid ~${formatDurationMinutes(remainingMinutes)} more (${validForMinutes}m window)`;
+
+  return {
+    status,
+    isStale,
+    ageMinutes,
+    validForMinutes,
+    remainingMinutes,
+    ageText,
+    validityText,
+    summary: `${ageText} · ${validityText}`,
+  };
+}
+
+/**
+ * Build a concise next-3-hour multi-model consensus summary for the Now tab.
+ */
+export function summarizeNext3Hours(models = [], nowMs = Date.now()) {
+  if (!models || !models.length) return null;
+  const byTime = new Map();
+
+  for (const model of models) {
+    for (const pt of model.points || []) {
+      const ts = Date.parse(pt.time);
+      if (Number.isNaN(ts)) continue;
+      if (ts < nowMs - 1800_000) continue;
+      if (!byTime.has(pt.time)) {
+        byTime.set(pt.time, { time: pt.time, ts, winds: [], gusts: [], dirs: [] });
+      }
+      const bucket = byTime.get(pt.time);
+      if (pt.windMph != null) bucket.winds.push(pt.windMph);
+      if (pt.gustMph != null) bucket.gusts.push(pt.gustMph);
+      if (pt.dirDeg != null) bucket.dirs.push(pt.dirDeg);
+    }
+  }
+
+  const hours = [...byTime.values()]
+    .sort((a, b) => a.ts - b.ts)
+    .slice(0, 3)
+    .map((b) => {
+      const avgWindMph = b.winds.length
+        ? Math.round((b.winds.reduce((s, v) => s + v, 0) / b.winds.length) * 10) / 10
+        : null;
+      const avgGustMph = b.gusts.length
+        ? Math.round((b.gusts.reduce((s, v) => s + v, 0) / b.gusts.length) * 10) / 10
+        : avgWindMph;
+      let dirDeg = null;
+      if (b.dirs.length) {
+        const sinSum = b.dirs.reduce((s, d) => s + Math.sin((d * Math.PI) / 180), 0);
+        const cosSum = b.dirs.reduce((s, d) => s + Math.cos((d * Math.PI) / 180), 0);
+        dirDeg = ((Math.atan2(sinSum, cosSum) * 180) / Math.PI + 360) % 360;
+      }
+      const tier = classifyWindTier(avgWindMph, avgGustMph);
+      return {
+        time: b.time,
+        ts: b.ts,
+        avgWindMph,
+        avgGustMph,
+        dirDeg,
+        dirCardinal: degToCardinal(dirDeg),
+        tier,
+      };
+    });
+
+  if (!hours.length) return null;
+
+  const firstW = hours[0].avgWindMph ?? 0;
+  const lastW = hours[hours.length - 1].avgWindMph ?? firstW;
+  const delta = lastW - firstW;
+  const trend = delta >= 1.5 ? 'Building' : delta <= -1.5 ? 'Easing' : 'Holding steady';
+  const validWinds = hours.map((h) => h.avgWindMph).filter((v) => v != null);
+  const validGusts = hours.map((h) => h.avgGustMph).filter((v) => v != null);
+
+  return {
+    hours,
+    trend,
+    minWindMph: validWinds.length ? Math.min(...validWinds) : null,
+    maxWindMph: validWinds.length ? Math.max(...validWinds) : null,
+    maxGustMph: validGusts.length ? Math.max(...validGusts) : null,
+    dominantCardinal: hours[Math.floor(hours.length / 2)].dirCardinal,
+  };
 }
