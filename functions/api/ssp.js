@@ -245,7 +245,42 @@ function parseSspConditions(html) {
   };
 }
 
-export async function onRequestGet() {
+function extractDebugInfo(html) {
+  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)]
+    .map((m) => m[0])
+    .filter((t) => !/logo|facebook|instagram|icon|avatar|emoji|gravatar|wp-includes/i.test(t))
+    .slice(0, 20);
+
+  const scripts = [...html.matchAll(/<script\b[^>]*src=["']([^"']+)["'][^>]*>/gi)]
+    .map((m) => m[1])
+    .filter((s) => !/wp-includes|jquery|elementor|woocommerce|gtag|google-analytics|facebook|translate/i.test(s))
+    .slice(0, 25);
+
+  const inlineScripts = [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
+    .map((m) => m[1].trim())
+    .filter((s) => /webcam|cam|wind|temp|gust|stream|video|sailflow|weather|ozolio|nest|ipcam|angelcam|hdontap|youtube|live|fetch|ajax/i.test(s))
+    .map((s) => s.slice(0, 500))
+    .slice(0, 8);
+
+  const snippets = [];
+  for (const re of [/CURRENT CONDITIONS/gi, /WEBCAM/gi, /modelTable/gi]) {
+    let m;
+    let count = 0;
+    while ((m = re.exec(html)) !== null && count < 3) {
+      const start = Math.max(0, m.index - 200);
+      const end = Math.min(html.length, m.index + 800);
+      snippets.push(html.slice(start, end).replace(/\s+/g, ' '));
+      count++;
+    }
+  }
+
+  return { htmlLength: html.length, imgs, scripts, inlineScripts, snippets };
+}
+
+export async function onRequestGet(context) {
+  const reqUrl = context?.request?.url ? new URL(context.request.url) : null;
+  const debug = reqUrl?.searchParams.get('debug') === '1';
+
   try {
     const res = await fetchWithTimeout(SSP_URL, {}, 8000);
     if (!res.ok) {
@@ -289,9 +324,10 @@ export async function onRequestGet() {
         ...parsed,
         webcam,
         forecastEmbed,
+        ...(debug ? { debug: extractDebugInfo(html) } : {}),
         fetchedAt: new Date().toISOString(),
       },
-      { status: 200, maxAge: 120 }
+      { status: 200, maxAge: debug ? 0 : 120 }
     );
   } catch (err) {
     return jsonResponse(
