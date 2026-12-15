@@ -710,3 +710,31 @@ export function summarizeNext3Hours(models = [], nowMs = Date.now()) {
     dominantCardinal: hours[Math.floor(hours.length / 2)].dirCardinal,
   };
 }
+
+export const CAM_STALE_MS = 5 * 60 * 1000;
+
+/**
+ * Classify webcam image freshness; images strictly older than 5 minutes are flagged stale (red).
+ */
+export function classifyCamFreshness(fetchedAtMs, nowMs = Date.now()) {
+  if (fetchedAtMs === null || fetchedAtMs === undefined || Number.isNaN(Number(fetchedAtMs))) {
+    return {
+      status: 'pending',
+      isStale: false,
+      ageMs: null,
+      ageMinutes: null,
+      ageText: 'Loading…',
+    };
+  }
+  const ageMs = Math.max(0, Number(nowMs) - Number(fetchedAtMs));
+  const isStale = ageMs > CAM_STALE_MS;
+  const ageMinutes = Math.floor(ageMs / 60_000);
+  const ageText = ageMinutes < 1 ? 'just now' : `${ageMinutes}m ago`;
+  return {
+    status: isStale ? 'stale' : 'fresh',
+    isStale,
+    ageMs,
+    ageMinutes,
+    ageText,
+  };
+}

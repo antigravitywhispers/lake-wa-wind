@@ -11,6 +11,7 @@ import {
   findFoilingWindows,
   assessReadingFreshness,
   summarizeNext3Hours,
+  classifyCamFreshness,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_BOARDS,
@@ -69,6 +70,10 @@ const state = {
 };
 
 let camTimer = null;
+let camBadgeTimer = null;
+
+// Per-camera client-side cache: preserves previous loaded image until new frame finishes loading
+const camImageCache = new Map();
 
 /* ---------- Helpers ---------- */
 
@@ -201,6 +206,7 @@ function applyDemoData(scenario, reasonText) {
     wsdot: demo.wsdot,
     stations: demo.stations,
     forecast: demo.forecast,
+    kirklandCam: demo.kirklandCam || null,
   };
   $('demoReason').textContent = reasonText;
   $('demoBanner').classList.remove('hidden');
@@ -209,6 +215,7 @@ function applyDemoData(scenario, reasonText) {
   });
   $('statusDot').className = 'status-dot demo';
   $('statusText').textContent = 'Preview Mode';
+  state.camCacheBust = Date.now();
 }
 
 /* ---------- Camera List Builder ---------- */
@@ -218,6 +225,7 @@ function buildCameraList() {
     id: `wsdot-${c.id}`,
     title: c.title || `WSDOT Camera #${c.id}`,
     imageUrl: c.imageUrl,
+    initialAgeMinutes: c.initialAgeMinutes ?? null,
     compassDirection: c.compassDirection,
     source: `WSDOT #${c.id}`,
     mapUrl: c.mapUrl || `https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=${c.id}`,
@@ -234,6 +242,7 @@ function buildCameraList() {
     title: 'Sail Sand Point Live Cam',
     imageUrl: sspCamInfo.type === 'image' ? (sspCamInfo.proxyUrl || sspCamInfo.url) : null,
     fallbackImageUrl: sspCamInfo.type === 'image' ? sspCamInfo.url : null,
+    initialAgeMinutes: sspCamInfo.initialAgeMinutes ?? null,
     iframeUrl: sspCamInfo.type === 'iframe' ? sspCamInfo.url : null,
     videoUrl: sspCamInfo.type === 'video' ? sspCamInfo.url : null,
     compassDirection: 'E',
@@ -242,7 +251,17 @@ function buildCameraList() {
     type: sspCamInfo.type,
   };
 
-  return [KIRKLAND_CAM, sspCam, ...wsdotCams];
+  const kirklandDemo = state.data.kirklandCam;
+  const kirklandCam = kirklandDemo
+    ? {
+        ...KIRKLAND_CAM,
+        imageUrl: kirklandDemo.imageUrl || KIRKLAND_CAM.imageUrl,
+        fallbackImageUrl: kirklandDemo.fallbackImageUrl ?? KIRKLAND_CAM.fallbackImageUrl,
+        initialAgeMinutes: kirklandDemo.initialAgeMinutes ?? null,
+      }
+    : KIRKLAND_CAM;
+
+  return [kirklandCam, sspCam, ...wsdotCams];
 }
 
 /* ---------- Renderers ---------- */
@@ -522,10 +541,151 @@ function formatCamDirection(dir) {
   return `Looking ${d}`;
 }
 
+function getCamBadgeState(camId, hasImage, hasIframe) {
+  const entry = camImageCache.get(camId);
+  if (entry?.fetchedAtMs != null) {
+    const f = classifyCamFreshness(entry.fetchedAtMs);
+    const clock = formatLocalTime(new Date(entry.fetchedAtMs).toISOString());
+    const updating = entry.loading ? ' · Updating…' : '';
+    return {
+      cls: f.isStale ? 'stale' : 'fresh',
+      text: f.isStale
+        ? `Stale · ${clock} (${f.ageText})${updating}`
+        : `Fetched ${clock} (${f.ageText})${updating}`,
+      isStale: f.isStale,
+    };
+  }
+  if (hasImage) {
+    if (entry?.failed) {
+      return { cls: 'stale', text: 'Frame unavailable', isStale: true };
+    }
+    return { cls: 'loading', text: 'Loading frame…', isStale: false };
+  }
+  if (hasIframe) {
+    return { cls: 'fresh', text: `Live · ${formatLocalTime(new Date(state.camCacheBust).toISOString())}`, isStale: false };
+  }
+  return null;
+}
+
+function syncCamElements(camId) {
+  const entry = camImageCache.get(camId);
+  const badge = getCamBadgeState(camId, true, false);
+
+  document.querySelectorAll(`[data-cam-img="${camId}"]`).forEach((img) => {
+    const media = img.closest('.cam-media');
+    const fb = media?.querySelector('.cam-fallback');
+    const loaderEl = media?.querySelector('.cam-loading-state');
+    if (entry?.currentSrc) {
+      if (img.getAttribute('src') !== entry.currentSrc) {
+        img.src = entry.currentSrc;
+      }
+      img.style.display = 'block';
+      if (fb) fb.classList.add('hidden');
+      if (loaderEl) loaderEl.classList.add('hidden');
+    } else if (entry?.failed) {
+      img.style.display = 'none';
+      if (fb) fb.classList.remove('hidden');
+      if (loaderEl) loaderEl.classList.add('hidden');
+    }
+  });
+
+  if (badge) {
+    document.querySelectorAll(`[data-cam-ts="${camId}"]`).forEach((el) => {
+      el.className = `cam-ts-badge mono ${badge.cls}`;
+      el.innerHTML = `<span class="cam-ts-dot"></span><span>${escapeHtml(badge.text)}</span>`;
+    });
+  }
+
+  // Keep open Lightbox synced with cached frame & timestamp
+  if (state.lightboxIdx >= 0) {
+    const cams = buildCameraList();
+    const activeCam = cams[state.lightboxIdx];
+    if (activeCam && activeCam.id === camId) {
+      updateLightboxMedia(activeCam);
+    }
+  }
+}
+
+function refreshAllCamBadges() {
+  for (const [camId, entry] of camImageCache.entries()) {
+    if (entry?.fetchedAtMs != null) {
+      syncCamElements(camId);
+    }
+  }
+}
+
+function preloadCamFrame(cam, stamp) {
+  if (!cam?.imageUrl) return;
+  let entry = camImageCache.get(cam.id);
+  if (!entry) {
+    entry = {
+      currentSrc: null,
+      fetchedAtMs: null,
+      loading: false,
+      failed: false,
+      hasLoadedOnce: false,
+      lastRequestedStamp: 0,
+    };
+    camImageCache.set(cam.id, entry);
+  }
+  if (entry.lastRequestedStamp === stamp && (entry.loading || entry.fetchedAtMs != null)) {
+    return;
+  }
+
+  entry.lastRequestedStamp = stamp;
+  entry.loading = true;
+  entry.failed = false;
+  syncCamElements(cam.id);
+
+  const primarySrc = cacheBustUrl(cam.imageUrl, stamp);
+  const retrySrc = cam.fallbackImageUrl ? cacheBustUrl(cam.fallbackImageUrl, stamp) : null;
+
+  const attemptLoad = (src, allowRetry) => {
+    const loader = new Image();
+    loader.onload = () => {
+      if (loader.naturalWidth > 0) {
+        const useInitialAge = !entry.hasLoadedOnce && cam.initialAgeMinutes != null;
+        entry.currentSrc = src;
+        entry.fetchedAtMs = useInitialAge
+          ? Date.now() - Number(cam.initialAgeMinutes) * 60_000
+          : Date.now();
+        entry.hasLoadedOnce = true;
+        entry.loading = false;
+        entry.failed = false;
+        syncCamElements(cam.id);
+      } else if (allowRetry && retrySrc && retrySrc !== src) {
+        attemptLoad(retrySrc, false);
+      } else {
+        entry.loading = false;
+        entry.failed = !entry.currentSrc;
+        syncCamElements(cam.id);
+      }
+    };
+    loader.onerror = () => {
+      if (allowRetry && retrySrc && retrySrc !== src) {
+        attemptLoad(retrySrc, false);
+        return;
+      }
+      // Keep previous cached image visible if one exists; only show fallback if never loaded
+      entry.loading = false;
+      entry.failed = !entry.currentSrc;
+      syncCamElements(cam.id);
+    };
+    loader.src = src;
+  };
+
+  attemptLoad(primarySrc, true);
+}
+
 function renderCamCard(cam, idx) {
   const dirLabel = formatCamDirection(cam.compassDirection);
   const dirBadge = dirLabel
     ? `<span class="cam-dir-badge">${escapeHtml(dirLabel)}</span>`
+    : '';
+  const entry = camImageCache.get(cam.id);
+  const badge = getCamBadgeState(cam.id, Boolean(cam.imageUrl), Boolean(cam.iframeUrl));
+  const tsBadge = badge
+    ? `<span class="cam-ts-badge mono ${badge.cls}" data-cam-ts="${escapeHtml(cam.id)}"><span class="cam-ts-dot"></span><span>${escapeHtml(badge.text)}</span></span>`
     : '';
 
   let mediaInner = '';
@@ -534,18 +694,21 @@ function renderCamCard(cam, idx) {
   } else if (cam.videoUrl) {
     mediaInner = `<video src="${escapeHtml(cam.videoUrl)}" controls muted playsinline style="width:100%;height:100%;object-fit:cover;"></video>`;
   } else if (cam.imageUrl) {
-    const src = cacheBustUrl(cam.imageUrl, state.camCacheBust);
-    const retrySrc = cam.fallbackImageUrl || cam.imageUrl;
+    const hasCached = Boolean(entry?.currentSrc);
+    const showFallback = !hasCached && Boolean(entry?.failed);
+    const showLoading = !hasCached && !showFallback;
     mediaInner = `
       <img
-        src="${escapeHtml(src)}"
+        ${hasCached ? `src="${escapeHtml(entry.currentSrc)}"` : ''}
         alt="${escapeHtml(cam.title)}"
-        loading="lazy"
         data-cam-idx="${idx}"
-        data-retry-src="${escapeHtml(retrySrc)}"
-        onerror="if(!this.dataset.retried && this.dataset.retrySrc && this.dataset.retrySrc !== this.src){this.dataset.retried='1';this.src=this.dataset.retrySrc;return;}this.style.display='none';this.nextElementSibling.classList.remove('hidden');"
+        data-cam-img="${escapeHtml(cam.id)}"
+        style="display:${hasCached ? 'block' : 'none'};"
       />
-      <div class="cam-fallback hidden">
+      <div class="cam-loading-state ${showLoading ? '' : 'hidden'}">
+        <span>Fetching live camera frame…</span>
+      </div>
+      <div class="cam-fallback ${showFallback ? '' : 'hidden'}">
         <strong>${escapeHtml(cam.title)}</strong>
         <span>Camera frame currently unavailable — open live view on source site.</span>
         <a class="btn" href="${escapeHtml(cam.mapUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Open Source ↗</a>
@@ -562,10 +725,11 @@ function renderCamCard(cam, idx) {
   }
 
   return `
-    <article class="cam-card">
+    <article class="cam-card" data-cam-card="${escapeHtml(cam.id)}">
       <div class="cam-media" data-open-lightbox="${idx}">
         ${mediaInner}
         ${dirBadge}
+        ${tsBadge}
       </div>
       <div class="cam-footer">
         <div>
@@ -594,7 +758,7 @@ function renderCams() {
     .join('');
 
   $('allCamsGrid').innerHTML = cams.map((cam, idx) => renderCamCard(cam, idx)).join('');
-  $('camsUpdatedText').textContent = `Frames stamped ${formatLocalTime(new Date(state.camCacheBust).toISOString())} · Courtesy of WSDOT, City of Kirkland & Sail Sand Point`;
+  $('camsUpdatedText').textContent = `Last refresh ${formatLocalTime(new Date(state.camCacheBust).toISOString())} · Cached frames stay visible while refreshing · Red badge = >5m stale`;
 
   document.querySelectorAll('[data-open-lightbox]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -603,6 +767,38 @@ function renderCams() {
       if (cam && cam.imageUrl) openLightbox(idx);
     });
   });
+
+  // Trigger offscreen preloading so previous cached frames never blank out during refresh
+  for (const cam of cams) {
+    if (cam.imageUrl) preloadCamFrame(cam, state.camCacheBust);
+  }
+}
+
+function updateLightboxMedia(cam) {
+  const entry = camImageCache.get(cam.id);
+  const badge = getCamBadgeState(cam.id, Boolean(cam.imageUrl), Boolean(cam.iframeUrl));
+  const dirPart = cam.compassDirection ? ` · ${formatCamDirection(cam.compassDirection)}` : '';
+  const tsPart = badge ? ` · ${badge.text}` : '';
+  const subEl = $('lightboxSub');
+  subEl.textContent = `${cam.source}${dirPart}${tsPart}`;
+  subEl.style.color = badge?.isStale ? '#f87171' : '#9eb6c7';
+
+  const img = $('lightboxImg');
+  const fb = $('lightboxFallback');
+  if (entry?.currentSrc) {
+    fb.classList.add('hidden');
+    img.style.display = 'block';
+    if (img.getAttribute('src') !== entry.currentSrc) {
+      img.src = entry.currentSrc;
+    }
+  } else if (cam.imageUrl && !entry?.failed) {
+    fb.classList.add('hidden');
+    img.style.display = 'block';
+    img.src = cacheBustUrl(cam.imageUrl, state.camCacheBust);
+  } else {
+    img.style.display = 'none';
+    fb.classList.remove('hidden');
+  }
 }
 
 function openLightbox(idx) {
@@ -611,18 +807,8 @@ function openLightbox(idx) {
   if (!cam) return;
   state.lightboxIdx = idx;
   $('lightboxTitle').textContent = cam.title;
-  $('lightboxSub').textContent = `${cam.source}${cam.compassDirection ? ` · Looking ${cam.compassDirection}` : ''}`;
   $('lightboxFallbackTitle').textContent = cam.title;
-  const img = $('lightboxImg');
-  const fb = $('lightboxFallback');
-  if (cam.imageUrl) {
-    fb.classList.add('hidden');
-    img.style.display = 'block';
-    img.src = cacheBustUrl(cam.imageUrl, state.camCacheBust);
-  } else {
-    img.style.display = 'none';
-    fb.classList.remove('hidden');
-  }
+  updateLightboxMedia(cam);
   $('lightboxSourceLink').href = cam.mapUrl;
   $('camLightbox').classList.remove('hidden');
 }
@@ -1004,6 +1190,9 @@ function configureCamTimer() {
       renderCams();
     }, 120_000);
   }
+  if (!camBadgeTimer) {
+    camBadgeTimer = setInterval(refreshAllCamBadges, 15_000);
+  }
 }
 
 function wireEvents() {
@@ -1071,7 +1260,11 @@ function wireEvents() {
   });
   $('lightboxRefresh').addEventListener('click', () => {
     state.camCacheBust = Date.now();
-    if (state.lightboxIdx >= 0) openLightbox(state.lightboxIdx);
+    const cams = buildCameraList();
+    if (state.lightboxIdx >= 0 && cams[state.lightboxIdx]) {
+      preloadCamFrame(cams[state.lightboxIdx], state.camCacheBust);
+      updateLightboxMedia(cams[state.lightboxIdx]);
+    }
   });
   $('lightboxPrev').addEventListener('click', () => {
     const cams = buildCameraList();

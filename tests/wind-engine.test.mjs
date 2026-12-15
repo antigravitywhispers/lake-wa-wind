@@ -14,6 +14,7 @@ import {
   findFoilingWindows,
   assessReadingFreshness,
   summarizeNext3Hours,
+  classifyCamFreshness,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_BOARDS,
@@ -190,4 +191,22 @@ test('summarizeNext3Hours computes 3-hour consensus and wind trend', () => {
     assert.equal(out.trend, tc.expectedTrend);
     assert.equal(out.dominantCardinal, 'S');
   }
+});
+
+// Verify webcam freshness flags frames strictly older than 5 minutes as stale.
+test('classifyCamFreshness marks images older than 5 minutes as stale', () => {
+  const now = Date.parse('2026-12-15T20:00:00Z');
+  const cases = [
+    { ageSec: 0, expectedStale: false, expectedStatus: 'fresh' },
+    { ageSec: 299, expectedStale: false, expectedStatus: 'fresh' },
+    { ageSec: 300, expectedStale: false, expectedStatus: 'fresh' },
+    { ageSec: 301, expectedStale: true, expectedStatus: 'stale' },
+    { ageSec: 720, expectedStale: true, expectedStatus: 'stale' },
+  ];
+  for (const tc of cases) {
+    const out = classifyCamFreshness(now - tc.ageSec * 1000, now);
+    assert.equal(out.isStale, tc.expectedStale);
+    assert.equal(out.status, tc.expectedStatus);
+  }
+  assert.equal(classifyCamFreshness(null, now).status, 'pending');
 });

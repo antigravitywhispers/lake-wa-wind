@@ -88,6 +88,16 @@ export function buildDemoBundle(scenario = 'southerly') {
   return {
     isDemo: true,
     scenario,
+    kirklandCam: {
+      imageUrl: buildDemoCamDataUri(
+        'Kirkland Marina Park Dock',
+        'Looking West across Central Lake WA',
+        baseWind,
+        baseCardinal
+      ),
+      fallbackImageUrl: null,
+      initialAgeMinutes: 1,
+    },
     buoy: {
       ok: true,
       source: 'King County Lake Washington Buoy',
@@ -139,7 +149,13 @@ export function buildDemoBundle(scenario = 'southerly') {
         {
           id: 1192,
           title: 'SR 520 at MP 2.4: West Bridge',
-          imageUrl: 'https://images.wsdot.wa.gov/nw/520vc00241.jpg',
+          imageUrl: buildDemoCamDataUri(
+            'SR 520 Floating Bridge · Cam #1192',
+            'Looking East across Evergreen Point',
+            Math.round((baseWind + 1.4) * 10) / 10,
+            baseCardinal
+          ),
+          initialAgeMinutes: 7,
           compassDirection: 'E',
           mapUrl: 'https://wsdot.com/Travel/Real-time/Map/?featuretype=camera&featureid=1192',
         },

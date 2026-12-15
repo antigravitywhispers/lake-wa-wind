@@ -1011,6 +1011,64 @@ a:hover {
   backdrop-filter: blur(6px);
 }
 
+.cam-loading-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #b7d0de;
+  background: linear-gradient(145deg, #0d1d29 0%, #142f40 100%);
+}
+
+.cam-loading-state.hidden {
+  display: none;
+}
+
+.cam-ts-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: rgba(11, 22, 31, 0.82);
+  color: #e6f2f8;
+  backdrop-filter: blur(6px);
+  max-width: calc(100% - 16px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cam-ts-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2dd4bf;
+  flex-shrink: 0;
+}
+
+.cam-ts-badge.loading .cam-ts-dot {
+  background: #f59e0b;
+}
+
+.cam-ts-badge.stale {
+  background: rgba(220, 38, 38, 0.94);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.38);
+}
+
+.cam-ts-badge.stale .cam-ts-dot {
+  background: #ffffff;
+}
+
 .cam-footer {
   padding: 10px 12px;
   display: flex;
