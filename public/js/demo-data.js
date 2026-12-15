@@ -35,6 +35,29 @@ function generateHourlySeries(nowMs, profile) {
   return points;
 }
 
+function buildDemoCamDataUri(title, subtitle, windMph, dirCardinal) {
+  const waves = windMph >= 16 ? 7 : windMph >= 10 ? 4 : 1;
+  const whitecaps = Array.from({ length: waves }, (_, i) => {
+    const x = 55 + ((i * 89) % 520);
+    const y = 215 + ((i * 37) % 105);
+    return `<path d="M${x} ${y} Q${x + 14} ${y - 6} ${x + 28} ${y}" stroke="#e0f2fe" stroke-width="2.4" fill="none" stroke-linecap="round" opacity="0.82"/>`;
+  }).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#355c7d"/><stop offset="100%" stop-color="#89b0c8"/></linearGradient>
+      <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#14455e"/><stop offset="100%" stop-color="#0b2838"/></linearGradient>
+    </defs>
+    <rect width="640" height="190" fill="url(#sky)"/>
+    <path d="M0 190 L90 154 L185 168 L290 142 L410 162 L525 148 L640 166 L640 190 Z" fill="#2c4957" opacity="0.72"/>
+    <rect y="190" width="640" height="170" fill="url(#water)"/>
+    ${whitecaps}
+    <rect x="16" y="302" width="608" height="42" rx="8" fill="#07131c" opacity="0.72"/>
+    <text x="28" y="321" fill="#f0f9ff" font-family="sans-serif" font-size="14" font-weight="700">${title}</text>
+    <text x="28" y="337" fill="#93c5fd" font-family="monospace" font-size="11">${subtitle} · ${windMph} mph ${dirCardinal} (Preview Frame)</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 export function buildDemoBundle(scenario = 'southerly') {
   const now = Date.now();
   const isLight = scenario === 'light';
@@ -99,8 +122,14 @@ export function buildDemoBundle(scenario = 'southerly') {
       dirCardinal: isLight ? 'N' : 'S',
       airTempF: 48,
       webcam: {
-        type: 'link',
-        url: 'https://www.sailsandpoint.org/current-conditions/',
+        type: 'image',
+        url: buildDemoCamDataUri(
+          'Sail Sand Point · Magnuson Park Dock',
+          'Looking East across Lake Washington',
+          Math.max(2, Math.round((baseWind - 1.6) * 10) / 10),
+          isLight ? 'N' : 'S'
+        ),
+        pageUrl: 'https://www.sailsandpoint.org/current-conditions/',
       },
       fetchedAt: new Date(now).toISOString(),
     },

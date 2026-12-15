@@ -939,6 +939,14 @@ a:hover {
   grid-template-columns: repeat(2, 1fr);
 }
 
+.now-ssp-cam-wrap {
+  max-width: 680px;
+}
+
+.now-ssp-cam-wrap .cam-media {
+  aspect-ratio: 16 / 9;
+}
+
 .cam-card {
   background: var(--surface);
   border: 1px solid var(--border);

@@ -108,6 +108,7 @@ function miniArrowSvg(dirDeg) {
 
 function cacheBustUrl(url, stamp) {
   if (!url) return '';
+  if (url.startsWith('data:')) return url;
   const sep = url.includes('?') ? '&' : '?';
   return `${url}${sep}t=${stamp}`;
 }
@@ -579,6 +580,13 @@ function renderCamCard(cam, idx) {
 
 function renderCams() {
   const cams = buildCameraList();
+  // Featured Sail Sand Point webcam near the top of the Now tab
+  const sspIdx = cams.findIndex((c) => c.id === 'sail-sand-point');
+  const nowSspWrap = $('nowSspCamWrap');
+  if (nowSspWrap && sspIdx >= 0) {
+    nowSspWrap.innerHTML = renderCamCard(cams[sspIdx], sspIdx);
+  }
+
   // Quick glance: Kirkland Marina + SR 520 West Bridge (#1192)
   const quickCams = [cams[0], cams[2] || cams[1]].filter(Boolean);
   $('quickCamsGrid').innerHTML = quickCams
@@ -1004,6 +1012,9 @@ function wireEvents() {
   });
 
   $('seeAllCamsBtn').addEventListener('click', () => setTab('cams'));
+  if ($('nowSspAllCamsBtn')) {
+    $('nowSspAllCamsBtn').addEventListener('click', () => setTab('cams'));
+  }
 
   document.querySelectorAll('[data-unit]').forEach((btn) => {
     btn.addEventListener('click', () => setUnit(btn.dataset.unit));
