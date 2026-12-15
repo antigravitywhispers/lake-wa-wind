@@ -397,9 +397,17 @@ function renderHeroAndStations() {
     : '<div class="empty-state">No live stations available.</div>';
 }
 
+function formatCamDirection(dir) {
+  if (!dir) return '';
+  const d = String(dir).trim().toUpperCase();
+  if (d === 'B') return 'Both Directions';
+  return `Looking ${d}`;
+}
+
 function renderCamCard(cam, idx) {
-  const dirBadge = cam.compassDirection
-    ? `<span class="cam-dir-badge">Looking ${escapeHtml(cam.compassDirection)}</span>`
+  const dirLabel = formatCamDirection(cam.compassDirection);
+  const dirBadge = dirLabel
+    ? `<span class="cam-dir-badge">${escapeHtml(dirLabel)}</span>`
     : '';
 
   let mediaInner = '';
@@ -643,7 +651,23 @@ function renderForecast() {
     });
   });
 
+  renderSspForecastEmbed();
   updateEpinomoControls();
+}
+
+function renderSspForecastEmbed() {
+  const card = $('sspForecastCard');
+  const frame = $('sspForecastIframe');
+  const embedUrl = state.data.ssp?.forecastEmbed?.url;
+  if (!card || !frame) return;
+  if (embedUrl) {
+    card.classList.remove('hidden');
+    if (frame.src !== embedUrl) {
+      frame.src = embedUrl;
+    }
+  } else {
+    card.classList.add('hidden');
+  }
 }
 
 function updateEpinomoControls() {

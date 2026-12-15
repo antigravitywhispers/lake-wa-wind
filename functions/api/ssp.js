@@ -7,10 +7,21 @@ import {
 
 const SSP_URL = 'https://www.sailsandpoint.org/current-conditions/';
 
+const TRACKING_OR_MAP_RE =
+  /googletagmanager|doubleclick|facebook\.com\/plugins|recaptcha|google\.com\/maps|translate\.google/i;
+
+const FORECAST_WIDGET_RE =
+  /sailflow|iwindsurf|ikitesurf|windalert|weatherflow|tempestwx|windguru|windy\.com\/embed|forecast|widget\.weather|meteoblue/i;
+
+const WEBCAM_HOST_RE =
+  /youtube|youtu\.be|ipcamlive|earthcam|angelcam|ozolio|hdontap|nest\.com|video\.nest|verkada|webcam|stream|vimeo|twitch|sensr|weatherstem|brownrice|cam2|netcam|axis|skylinewebcams|rtsp|hls|m3u8/i;
+
 function normalizeUrl(raw, base = 'https://www.sailsandpoint.org') {
   if (!raw) return null;
   const trimmed = raw.trim().replace(/&amp;/g, '&');
-  if (!trimmed || trimmed === 'about:blank' || trimmed.startsWith('data:')) return null;
+  if (!trimmed || trimmed === 'about:blank' || trimmed.startsWith('data:') || trimmed.startsWith('javascript:')) {
+    return null;
+  }
   if (trimmed.startsWith('//')) return `https:${trimmed}`;
   if (trimmed.startsWith('http://')) return trimmed.replace(/^http:\/\//i, 'https://');
   if (trimmed.startsWith('https://')) return trimmed;
@@ -18,87 +29,109 @@ function normalizeUrl(raw, base = 'https://www.sailsandpoint.org') {
 }
 
 function toYoutubeEmbed(url) {
-  const m = url.match(/(?:youtube\.com\/(?:watch\?v=|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  const m = url.match(/(?:youtube\.com\/(?:watch\?v=|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
   if (m) return `https://www.youtube.com/embed/${m[1]}?autoplay=0&mute=1`;
+  const ch = url.match(/youtube\.com\/channel\/(UC[A-Za-z0-9_-]+)/);
+  if (ch) return `https://www.youtube.com/embed/live_stream?channel=${ch[1]}&autoplay=0&mute=1`;
   return null;
 }
 
-function extractWebcamInfo(html) {
+function extractEmbeds(html) {
   const discovered = { iframes: [], images: [], links: [] };
+  let forecastEmbed = null;
+  let webcam = null;
 
-  // 1. Inspect all iframes (including WordPress lazy-loaded data-src / data-lazy-src)
+  // 1. Collect all iframe URLs (including WordPress lazy-loaded data-src / data-lazy-src)
   const iframeTags = [...html.matchAll(/<iframe\b[^>]*>/gi)].map((m) => m[0]);
+  const nonForecastIframes = [];
+
   for (const tag of iframeTags) {
     const attrs = [...tag.matchAll(/\b(?:data-lazy-src|data-src|data-litespeed-src|src)=["']([^"']+)["']/gi)];
     for (const a of attrs) {
       const url = normalizeUrl(a[1]);
-      if (!url) continue;
-      if (/googletagmanager|doubleclick|facebook\.com\/plugins|recaptcha|google\.com\/maps/i.test(url)) {
+      if (!url || TRACKING_OR_MAP_RE.test(url)) continue;
+      if (!discovered.iframes.includes(url)) discovered.iframes.push(url);
+
+      if (FORECAST_WIDGET_RE.test(url)) {
+        if (!forecastEmbed) forecastEmbed = { type: 'iframe', url };
         continue;
       }
-      discovered.iframes.push(url);
-      // Prioritize obvious webcam/video/weather embeds first
-      if (/youtube|youtu\.be|ipcamlive|earthcam|angelcam|ozolio|hdontap|nest|verkada|webcam|stream|windy|cam|video|vimeo|twitch|sensr|weatherstem|brownrice|player/i.test(url)) {
-        return { type: 'iframe', url: toYoutubeEmbed(url) || url, discovered };
-      }
-    }
-  }
-  // If any non-tracking iframe exists on /current-conditions/, use the first one
-  if (discovered.iframes.length > 0) {
-    const first = discovered.iframes[0];
-    return { type: 'iframe', url: toYoutubeEmbed(first) || first, discovered };
-  }
-
-  // 2. Check for HLS / direct video stream URLs anywhere in markup/scripts
-  const streamMatch = html.match(/https?:\/\/[^"'<>\\\s]+(?:\.m3u8|\.mp4)/i);
-  if (streamMatch) {
-    return { type: 'video', url: normalizeUrl(streamMatch[0]), discovered };
-  }
-
-  // 3. Check for YouTube live / watch / embed URLs inside anchors or scripts
-  const ytMatch = html.match(/https?:\/\/(?:www\.)?(?:youtube\.com\/(?:embed\/|live\/|watch\?v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/i);
-  if (ytMatch) {
-    return {
-      type: 'iframe',
-      url: `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=0&mute=1`,
-      discovered,
-    };
-  }
-
-  // 4. Check for direct live camera snapshot image (including lazy-loaded attributes)
-  const imgTags = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
-  for (const tag of imgTags) {
-    const attrs = [...tag.matchAll(/\b(?:data-lazy-src|data-src|src)=["']([^"']+)["']/gi)];
-    for (const a of attrs) {
-      const url = normalizeUrl(a[1]);
-      if (!url) continue;
-      if (/logo|facebook|icon|avatar|cropped-|ssp-facebook|badge/i.test(url)) continue;
-      if (/webcam|cam|live|snap|current|weather|ozolio|ambient|windy|axis|jpg\/image/i.test(url)) {
-        discovered.images.push(url);
-        return { type: 'image', url, discovered };
-      }
+      nonForecastIframes.push(url);
     }
   }
 
-  // 5. Check for explicit "WEBCAM LIVE FEED" anchor link
+  // Prefer known webcam/video iframe hosts first, then any other non-forecast iframe
+  const preferredCamIframe =
+    nonForecastIframes.find((u) => WEBCAM_HOST_RE.test(u)) || nonForecastIframes[0] || null;
+  if (preferredCamIframe) {
+    webcam = { type: 'iframe', url: toYoutubeEmbed(preferredCamIframe) || preferredCamIframe };
+  }
+
+  // 2. Inspect explicit "WEBCAM LIVE FEED" link or section in HTML
   const linkMatches = [...html.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
   for (const m of linkMatches) {
     const text = m[2].replace(/<[^>]+>/g, '').trim();
+    const url = normalizeUrl(m[1]);
+    if (!url) continue;
+
     if (/webcam|live\s*feed|camera/i.test(text)) {
-      const url = normalizeUrl(m[1]);
-      if (url && !/current-conditions\/?$/i.test(url)) {
-        discovered.links.push(url);
-        const ytEmbed = toYoutubeEmbed(url);
-        if (ytEmbed) return { type: 'iframe', url: ytEmbed, discovered };
-        return { type: 'link', url, discovered };
+      if (!discovered.links.includes(url)) discovered.links.push(url);
+      if (!webcam && !/current-conditions\/?$/i.test(url) && !FORECAST_WIDGET_RE.test(url)) {
+        const yt = toYoutubeEmbed(url);
+        if (yt) webcam = { type: 'iframe', url: yt };
+        else if (/\.(?:jpg|jpeg|png|webp)(?:\?|$)/i.test(url)) webcam = { type: 'image', url };
+        else if (/\.(?:m3u8|mp4)(?:\?|$)/i.test(url)) webcam = { type: 'video', url };
+        else webcam = { type: 'link', url };
       }
     }
   }
 
+  // 3. Check for HLS / direct video stream URLs anywhere in markup/scripts
+  if (!webcam) {
+    const streamMatch = html.match(/https?:\/\/[^"'<>\\\s]+(?:\.m3u8|\.mp4)/i);
+    if (streamMatch) {
+      webcam = { type: 'video', url: normalizeUrl(streamMatch[0]) };
+    }
+  }
+
+  // 4. Check for YouTube live / watch / embed / channel live URLs anywhere in the page
+  if (!webcam) {
+    const ytMatch = html.match(
+      /https?:\/\/(?:www\.)?(?:youtube\.com\/(?:embed\/|live\/|watch\?v=|channel\/UC[A-Za-z0-9_-]+)|youtu\.be\/[A-Za-z0-9_-]{11})[^\s"'<>]*/i
+    );
+    if (ytMatch) {
+      const embed = toYoutubeEmbed(ytMatch[0]);
+      if (embed) webcam = { type: 'iframe', url: embed };
+    }
+  }
+
+  // 5. Check for direct webcam snapshot <img> tags (excluding site logos & forecast charts)
+  if (!webcam) {
+    const imgTags = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+    for (const tag of imgTags) {
+      const attrs = [...tag.matchAll(/\b(?:data-lazy-src|data-src|src)=["']([^"']+)["']/gi)];
+      for (const a of attrs) {
+        const url = normalizeUrl(a[1]);
+        if (!url) continue;
+        if (/logo|facebook|icon|avatar|cropped-|ssp-facebook|badge|spinner/i.test(url)) continue;
+        if (FORECAST_WIDGET_RE.test(url)) continue;
+        if (/webcam|cam|live|snap|ozolio|axis|jpg\/image|mjpg/i.test(url)) {
+          discovered.images.push(url);
+          webcam = { type: 'image', url };
+          break;
+        }
+      }
+      if (webcam) break;
+    }
+  }
+
+  if (!webcam) {
+    webcam = { type: 'link', url: discovered.links[0] || SSP_URL };
+  }
+
   return {
-    type: 'link',
-    url: SSP_URL,
-    discovered,
+    webcam: { ...webcam, discovered },
+    forecastEmbed,
   };
 }
 
@@ -137,7 +170,7 @@ export async function onRequestGet() {
     }
     const html = await res.text();
     const parsed = parseSspConditions(html);
-    const webcam = extractWebcamInfo(html);
+    const { webcam, forecastEmbed } = extractEmbeds(html);
 
     return jsonResponse(
       {
@@ -150,6 +183,7 @@ export async function onRequestGet() {
         sourceUrl: SSP_URL,
         ...parsed,
         webcam,
+        forecastEmbed,
         fetchedAt: new Date().toISOString(),
       },
       { status: 200, maxAge: 120 }

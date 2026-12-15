@@ -1085,6 +1085,24 @@ a:hover {
   display: block;
 }
 
+.card.hidden {
+  display: none;
+}
+
+.ssp-forecast-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.ssp-forecast-wrap iframe {
+  width: 100%;
+  height: 310px;
+  border: 0;
+  display: block;
+}
+
 /* ---------- Buoy Stats & What-If Calculator ---------- */
 
 .stat-grid {
