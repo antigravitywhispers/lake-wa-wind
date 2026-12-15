@@ -981,30 +981,64 @@ function renderForecast() {
 
   const selTime = hours[selIdx];
 
-  // Consensus at selected hour
+  // Consensus + individual model breakdown at selected hour
   const selWinds = [];
   const selGusts = [];
   const selDirs = [];
+  const perModelReadings = [];
   for (const m of models) {
     const pt = m.points?.find((p) => p.time === selTime);
     if (pt?.windMph != null) selWinds.push(pt.windMph);
     if (pt?.gustMph != null) selGusts.push(pt.gustMph);
     if (pt?.dirDeg != null) selDirs.push(pt.dirDeg);
+    perModelReadings.push({
+      key: m.key,
+      shortName: m.shortName || m.name,
+      color: MODEL_COLORS[m.key] || '#0c7c92',
+      windMph: pt?.windMph ?? null,
+      gustMph: pt?.gustMph ?? null,
+      dirDeg: pt?.dirDeg ?? null,
+    });
   }
   const avgWind = selWinds.length ? selWinds.reduce((a, b) => a + b, 0) / selWinds.length : null;
   const avgGust = selGusts.length ? selGusts.reduce((a, b) => a + b, 0) / selGusts.length : null;
   const selDir = selDirs.length ? selDirs[0] : null;
   const selGear = recommendGear(avgWind, avgGust);
 
+  const perModelHtml = perModelReadings
+    .map((m) => {
+      const avgStr = m.windMph != null ? formatSpeed(m.windMph, state.unit, 1) : '—';
+      const gustStr = m.gustMph != null ? formatSpeed(m.gustMph, state.unit, 1) : '—';
+      const dirStr = m.dirDeg != null ? degToCardinal(m.dirDeg) : '';
+      return `
+        <div class="model-readout-pill" data-model-readout="${escapeHtml(m.key)}" style="--model-col:${m.color}">
+          <div class="model-readout-head">
+            <span class="model-readout-name"><span class="model-dot" style="background:${m.color}"></span>${escapeHtml(m.shortName)}</span>
+            ${dirStr ? `<span class="model-readout-dir mono">${escapeHtml(dirStr)}</span>` : ''}
+          </div>
+          <div class="model-readout-vals mono">
+            <strong>${avgStr}</strong> <small>avg</small> · G <strong>${gustStr}</strong> <small>${unitLbl}</small>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  $('selectedHourBar').className = 'selected-hour-bar forecast-selected';
   $('selectedHourBar').innerHTML = `
-    <div>
-      <strong>${escapeHtml(formatHourLabel(selTime))}</strong>
-      <span class="mono" style="margin-left:8px;">
-        Consensus ${formatSpeed(avgWind, state.unit, 1)} G ${formatSpeed(avgGust, state.unit, 1)} ${unitLbl} ${degToCardinal(selDir)}
-      </span>
+    <div class="selected-hour-summary">
+      <div>
+        <strong>${escapeHtml(formatHourLabel(selTime))}</strong>
+        <span class="mono" style="margin-left:8px;">
+          Consensus ${formatSpeed(avgWind, state.unit, 1)} avg · G ${formatSpeed(avgGust, state.unit, 1)} ${unitLbl} ${degToCardinal(selDir)}
+        </span>
+      </div>
+      <div class="mono">
+        <strong>${escapeHtml(selGear.wingSize)}</strong> · Sail <strong>${escapeHtml(selGear.windsurfSail)}</strong>
+      </div>
     </div>
-    <div class="mono">
-      <strong>${escapeHtml(selGear.wingSize)}</strong> · Sail <strong>${escapeHtml(selGear.windsurfSail)}</strong>
+    <div class="selected-models-grid" aria-label="Individual forecast model speeds at selected hour">
+      ${perModelHtml}
     </div>
   `;
 

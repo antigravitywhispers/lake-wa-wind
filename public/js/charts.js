@@ -194,6 +194,26 @@ export function renderMultiModelChart(
   });
 
   const selX = xOf(clampedSel);
+  const selTime = times[clampedSel];
+
+  // Selected-hour point markers for each visible model (solid = avg, hollow = gust)
+  const selectedDots = activeModels.map((model) => {
+    const color = MODEL_COLORS[model.key] || '#0c7c92';
+    const pt = model.points.find((p) => p.time === selTime);
+    if (!pt) return '';
+    const pieces = [];
+    if (pt.gustMph != null) {
+      pieces.push(
+        `<circle cx="${selX.toFixed(1)}" cy="${yOf(pt.gustMph).toFixed(1)}" r="3.2" fill="var(--surface)" stroke="${color}" stroke-width="1.6" />`
+      );
+    }
+    if (pt.windMph != null) {
+      pieces.push(
+        `<circle cx="${selX.toFixed(1)}" cy="${yOf(pt.windMph).toFixed(1)}" r="4" fill="${color}" stroke="#ffffff" stroke-width="1.4" />`
+      );
+    }
+    return pieces.join('');
+  });
 
   const xTicks = [];
   for (let i = 0; i < hoursCount; i += 4) {
@@ -235,6 +255,8 @@ export function renderMultiModelChart(
       ${gustPaths.join('')}
       <!-- Solid sustained wind curves -->
       ${modelPaths.join('')}
+      <!-- Selected hour markers for each active model -->
+      ${selectedDots.join('')}
       <!-- X axis -->
       ${xTicks.join('')}
       <!-- Unit corner label -->
