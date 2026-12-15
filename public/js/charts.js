@@ -477,7 +477,8 @@ export function renderTempHistoryChart(container, history = [], waterTempF = nul
       ${
         waterY != null
           ? `<line x1="${padL}" y1="${waterY.toFixed(1)}" x2="${W - padR}" y2="${waterY.toFixed(1)}" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="5 4" />
-             <text x="${padL + 6}" y="${(waterY - 5).toFixed(1)}" text-anchor="start" fill="#0284c7" font-size="10" font-weight="700" font-family="var(--font-sans)">Lake surface ${Number(waterTempF).toFixed(1)}°F</text>`
+             <rect x="${(W - padR - 126).toFixed(1)}" y="${(waterY - 17).toFixed(1)}" width="122" height="15" rx="4" fill="var(--surface)" opacity="0.88" />
+             <text x="${(W - padR - 8).toFixed(1)}" y="${(waterY - 6).toFixed(1)}" text-anchor="end" fill="#0284c7" font-size="10" font-weight="700" font-family="var(--font-sans)">Lake surface ${Number(waterTempF).toFixed(1)}°F</text>`
           : ''
       }
       <polygon points="${areaPts}" fill="url(#tempArea)" />

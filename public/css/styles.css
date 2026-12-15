@@ -1633,6 +1633,12 @@ a:hover {
   fill: #cbd5e1;
 }
 
+[data-theme='dark'] .chip-btn.active,
+[data-theme='dark'] .unit-toggle button.active,
+[data-theme='dark'] .btn-primary {
+  color: #071b24;
+}
+
 /* Windy-style multi-model matrix */
 .matrix-scroll {
   overflow-x: auto;
