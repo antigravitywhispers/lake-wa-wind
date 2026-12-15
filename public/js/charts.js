@@ -397,6 +397,105 @@ export function renderBuoyHistoryChart(container, history = [], unit = 'mph') {
   `;
 }
 
+/**
+ * Render the 24-hour buoy air temperature timeseries with surface water temperature reference line.
+ */
+export function renderTempHistoryChart(container, history = [], waterTempF = null) {
+  if (!container) return;
+  const pts = (history || []).filter((p) => p.airTempF != null);
+  if (pts.length < 2) {
+    container.innerHTML = '<div class="empty-state">24-hour buoy temperature history is currently unavailable.</div>';
+    return;
+  }
+
+  let minF = Infinity;
+  let maxF = -Infinity;
+  for (const p of pts) {
+    minF = Math.min(minF, p.airTempF);
+    maxF = Math.max(maxF, p.airTempF);
+  }
+  if (waterTempF != null && Number.isFinite(Number(waterTempF))) {
+    minF = Math.min(minF, Number(waterTempF));
+    maxF = Math.max(maxF, Number(waterTempF));
+  }
+  minF = Math.floor((minF - 2) / 5) * 5;
+  maxF = Math.ceil((maxF + 2) / 5) * 5;
+  if (maxF - minF < 10) maxF = minF + 10;
+
+  const W = 680;
+  const H = 186;
+  const padL = 38;
+  const padR = 14;
+  const padT = 22;
+  const padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const xOf = (i) => padL + (i / (pts.length - 1)) * plotW;
+  const yOf = (temp) => padT + plotH - ((temp - minF) / (maxF - minF)) * plotH;
+
+  const tempPts = pts.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.airTempF).toFixed(1)}`);
+  const areaPts = [
+    `${xOf(0).toFixed(1)},${(padT + plotH).toFixed(1)}`,
+    ...tempPts,
+    `${xOf(pts.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)}`,
+  ].join(' ');
+
+  const yTicks = [];
+  const step = maxF - minF <= 25 ? 5 : 10;
+  for (let v = minF; v <= maxF; v += step) yTicks.push(v);
+
+  const labelStep = Math.max(1, Math.floor(pts.length / 5));
+  const xLabels = [];
+  for (let i = 0; i < pts.length; i += labelStep) {
+    const raw = String(pts[i].time || '');
+    const short = raw.length > 10 ? raw.slice(-8).replace(/^T/, '') : raw;
+    xLabels.push(
+      `<text x="${xOf(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="chart-axis-text">${short}</text>`
+    );
+  }
+
+  const waterY = waterTempF != null ? yOf(Number(waterTempF)) : null;
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="24 hour Lake Washington air and water temperature history">
+      <defs>
+        <linearGradient id="tempArea" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ea580c" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#ea580c" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+      ${yTicks
+        .map((v) => {
+          const y = yOf(v).toFixed(1);
+          return `
+            <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-grid-line" />
+            <text x="${padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" class="chart-axis-text">${v}°</text>
+          `;
+        })
+        .join('')}
+      ${
+        waterY != null
+          ? `<line x1="${padL}" y1="${waterY.toFixed(1)}" x2="${W - padR}" y2="${waterY.toFixed(1)}" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="5 4" />
+             <text x="${padL + 6}" y="${(waterY - 5).toFixed(1)}" text-anchor="start" fill="#0284c7" font-size="10" font-weight="700" font-family="var(--font-sans)">Lake surface ${Number(waterTempF).toFixed(1)}°F</text>`
+          : ''
+      }
+      <polygon points="${areaPts}" fill="url(#tempArea)" />
+      <polyline fill="none" stroke="#ea580c" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="${tempPts.join(' ')}" />
+      ${xLabels.join('')}
+      <text x="${padL - 8}" y="11" text-anchor="end" class="chart-unit-text">°F</text>
+    </svg>
+    <div class="chart-legend">
+      <span class="legend-item"><span class="legend-swatch" style="background:#ea580c"></span><span>Air Temp (°F)</span></span>
+      ${
+        waterTempF != null
+          ? `<span class="legend-item"><span class="legend-swatch legend-dashed" style="border-color:#0284c7"></span><span>Surface Water (${Number(waterTempF).toFixed(1)}°F)</span></span>`
+          : ''
+      }
+    </div>
+  `;
+}
+
 /* ==========================================================================
    Lake Washington Geographic Live Wind Map (Pure SVG, zero external tiles)
    ========================================================================== */

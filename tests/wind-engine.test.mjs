@@ -15,8 +15,11 @@ import {
   assessReadingFreshness,
   summarizeNext3Hours,
   classifyCamFreshness,
+  findMatchingGear,
   QUIVER_WINGS,
   QUIVER_SAILS,
+  QUIVER_MASTS,
+  QUIVER_BOOMS,
   QUIVER_BOARDS,
 } from '../public/js/wind-engine.js';
 import { buildDemoBundle } from '../public/js/demo-data.js';
@@ -209,4 +212,53 @@ test('classifyCamFreshness marks images older than 5 minutes as stale', () => {
     assert.equal(out.status, tc.expectedStatus);
   }
   assert.equal(classifyCamFreshness(null, now).status, 'pending');
+});
+
+// Verify interactive gear matcher links sails, masts, booms, boards, and wings bidirectionally.
+test('findMatchingGear returns compatible masts, booms, boards, and sails across quiver', () => {
+  assert.equal(QUIVER_MASTS.length, 5);
+  assert.equal(QUIVER_BOOMS.length, 6);
+
+  const cases = [
+    {
+      category: 'sail',
+      id: '6.3-goya',
+      expectedMast: '430 RDM',
+      expectedBoom: 'Skinny 150–200',
+      expectedBoard: 'Dragonfly 115L',
+    },
+    {
+      category: 'sail',
+      id: '8.0-maui',
+      expectedMast: '460 SDM',
+      expectedBoom: 'Chinook Carbon 160–226',
+      expectedBoard: 'JP Xcite Ride 145L',
+    },
+    {
+      category: 'sail',
+      id: '12.0-warp-formula',
+      expectedMast: '550 SDM',
+      expectedBoom: 'Carbon Race 245+',
+      expectedBoard: 'Formula Board',
+    },
+  ];
+
+  for (const tc of cases) {
+    const res = findMatchingGear(tc.category, tc.id);
+    const mastNames = res.groups[0].items.map((i) => i.name);
+    const boomNames = res.groups[1].items.map((i) => i.name);
+    const boardNames = res.groups[2].items.map((i) => i.name);
+    assert.ok(mastNames.includes(tc.expectedMast));
+    assert.ok(boomNames.includes(tc.expectedBoom));
+    assert.ok(boardNames.includes(tc.expectedBoard));
+  }
+
+  const mastMatch = findMatchingGear('mast', '430-rdm');
+  assert.ok(mastMatch.groups[0].items.some((s) => s.name === '6.3 Goya'));
+
+  const boardMatch = findMatchingGear('board', 'xcite-145');
+  assert.ok(boardMatch.groups[0].items.some((s) => s.name === '8.0 Maui'));
+
+  const wingMatch = findMatchingGear('wing', 'wing-6m');
+  assert.ok(wingMatch.groups[0].items.some((s) => s.name === '8.0 Maui'));
 });

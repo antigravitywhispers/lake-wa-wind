@@ -68,20 +68,22 @@ export function buildDemoBundle(scenario = 'southerly') {
   const baseDir = isLight ? 345 : 192;
   const baseCardinal = isLight ? 'NNW' : 'SSW';
 
-  // Build 24h buoy history
+  // Build 24h buoy history (wind, gusts, and realistic diurnal air temp curve)
   const history24h = [];
   for (let i = 23; i >= 0; i--) {
     const t = new Date(now - i * 3600_000);
     const factor = 0.68 + 0.35 * Math.sin(((24 - i) / 24) * Math.PI);
     const w = Math.max(2, Math.round(baseWind * factor * 10) / 10);
     const g = Math.round((w + (baseGust - baseWind) * 0.85) * 10) / 10;
+    const hr = t.getHours();
+    const airTempF = Math.round((47.5 + Math.sin(((hr - 8) / 24) * Math.PI * 2) * 4.5) * 10) / 10;
     history24h.push({
       time: t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
       windMph: w,
       gustMph: g,
       dirDeg: (baseDir + Math.round(Math.sin(i) * 10) + 360) % 360,
       dirCardinal: baseCardinal,
-      airTempF: 48,
+      airTempF,
     });
   }
 

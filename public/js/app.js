@@ -12,11 +12,20 @@ import {
   assessReadingFreshness,
   summarizeNext3Hours,
   classifyCamFreshness,
+  findMatchingGear,
   QUIVER_WINGS,
   QUIVER_SAILS,
+  QUIVER_MASTS,
+  QUIVER_BOOMS,
   QUIVER_BOARDS,
 } from './wind-engine.js';
-import { renderMultiModelChart, renderBuoyHistoryChart, renderStationMap, MODEL_COLORS } from './charts.js';
+import {
+  renderMultiModelChart,
+  renderBuoyHistoryChart,
+  renderTempHistoryChart,
+  renderStationMap,
+  MODEL_COLORS,
+} from './charts.js';
 import { buildDemoBundle } from './demo-data.js';
 
 const KIRKLAND_CAM = {
@@ -54,6 +63,8 @@ const state = {
   hiddenModels: new Set(),
   selectedHourIdx: 0,
   selectedMapStationKey: null,
+  gearCategory: 'sail',
+  selectedGearId: '6.3-goya',
   epinomoHour: 18,
   epinomoEmbedOpen: false,
   autoRefreshCams: true,
@@ -271,7 +282,8 @@ function renderAll() {
   renderHeroAndStations();
   renderCams();
   renderForecast();
-  renderBuoyTab();
+  renderHistoricalTab();
+  renderGearMatcher();
   renderCalculator();
   renderQuiverTable();
   renderOriginalLinks();
@@ -1139,8 +1151,8 @@ function updateEpinomoControls() {
   }
 }
 
-function renderBuoyTab() {
-  const buoy = state.data.buoy;
+function renderHistoricalTab() {
+  const { buoy, ssp, wsdot, stations } = state.data;
   const unitLbl = formatUnitLabel(state.unit);
   const latest = buoy?.latest;
 
@@ -1174,6 +1186,7 @@ function renderBuoyTab() {
     .join('');
 
   renderBuoyHistoryChart($('buoyChart'), buoy?.history24h || [], state.unit);
+  renderTempHistoryChart($('buoyTempChart'), buoy?.history24h || [], buoy?.waterTempF ?? null);
 
   const wetsuit = recommendWetsuit(buoy?.waterTempF);
   const noteParts = [];
@@ -1182,6 +1195,209 @@ function renderBuoyTab() {
   if (latest?.pressure != null) noteParts.push(`Pressure: ${latest.pressure} hPa.`);
   if (buoy?.note) noteParts.push(buoy.note);
   $('buoyExtraNote').textContent = noteParts.join(' ') || 'Provisional data courtesy of King County Lake Buoy program.';
+
+  // Recent sensor snapshot table (wind, gust, temp, observation age)
+  const sensorsWrap = $('historicalSensorsWrap');
+  if (sensorsWrap) {
+    const rows = [];
+    if (buoy?.ok && buoy.latest?.windMph != null) {
+      rows.push({
+        name: 'Lake WA Buoy',
+        sourceType: 'buoy',
+        windMph: buoy.latest.windMph,
+        gustMph: buoy.latest.gustMph,
+        dirDeg: buoy.latest.dirDeg,
+        airTempF: buoy.latest.airTempF,
+        waterTempF: buoy.waterTempF,
+        timestamp: buoy.latest.time || buoy.fetchedAt,
+      });
+    }
+    if (ssp?.ok && ssp.windMph != null) {
+      rows.push({
+        name: 'Sail Sand Point',
+        sourceType: 'ssp',
+        windMph: ssp.windMph,
+        gustMph: ssp.gustMph,
+        dirDeg: ssp.dirDeg,
+        airTempF: ssp.airTempF,
+        waterTempF: null,
+        timestamp: ssp.timestamp || ssp.fetchedAt,
+      });
+    }
+    for (const s of wsdot?.weatherStations || []) {
+      rows.push({
+        name: s.name,
+        sourceType: 'wsdot',
+        windMph: s.windMph,
+        gustMph: s.gustMph,
+        dirDeg: s.dirDeg,
+        airTempF: s.airTempF,
+        waterTempF: null,
+        timestamp: s.timestamp,
+      });
+    }
+    for (const s of stations?.stations || []) {
+      rows.push({
+        name: s.name,
+        sourceType: s.id === 'NOAA-9447130' ? 'coops' : 'nws',
+        windMph: s.windMph,
+        gustMph: s.gustMph,
+        dirDeg: s.dirDeg,
+        airTempF: s.airTempF,
+        waterTempF: null,
+        timestamp: s.timestamp,
+      });
+    }
+
+    sensorsWrap.innerHTML = rows.length
+      ? `
+        <table class="model-table">
+          <thead>
+            <tr>
+              <th>Sensor</th>
+              <th>Wind (${unitLbl})</th>
+              <th>Gusts</th>
+              <th>Dir</th>
+              <th>Temp</th>
+              <th>Observed</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map((r) => {
+                const f = assessReadingFreshness(r.timestamp, r.sourceType);
+                const tempParts = [];
+                if (r.airTempF != null) tempParts.push(`${Math.round(r.airTempF)}°F air`);
+                if (r.waterTempF != null) tempParts.push(`${r.waterTempF.toFixed(1)}°F H₂O`);
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(r.name)}</strong></td>
+                    <td class="mono"><strong>${formatSpeed(r.windMph, state.unit, 1)}</strong></td>
+                    <td class="mono">${r.gustMph != null ? formatSpeed(r.gustMph, state.unit, 1) : '—'}</td>
+                    <td class="mono">${escapeHtml(degToCardinal(r.dirDeg))}</td>
+                    <td class="mono">${tempParts.length ? escapeHtml(tempParts.join(' · ')) : '—'}</td>
+                    <td class="mono ${f.isStale ? 'text-stale' : ''}">${escapeHtml(f.ageText)}</td>
+                  </tr>
+                `;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      `
+      : '<div class="empty-state">No recent sensor readings available.</div>';
+  }
+}
+
+function getGearCatalogForCategory(cat) {
+  if (cat === 'board') return QUIVER_BOARDS;
+  if (cat === 'mast') return QUIVER_MASTS;
+  if (cat === 'boom') return QUIVER_BOOMS;
+  if (cat === 'wing') return QUIVER_WINGS;
+  return QUIVER_SAILS;
+}
+
+function selectGearItem(category, itemId) {
+  const catalog = getGearCatalogForCategory(category);
+  const exists = catalog.some((item) => item.id === itemId);
+  state.gearCategory = category;
+  state.selectedGearId = exists ? itemId : catalog[0]?.id || '';
+  renderGearMatcher();
+  renderQuiverTable();
+}
+
+function renderGearMatcher() {
+  const selectEl = $('gearMatcherSelect');
+  const chipsEl = $('gearPickerChips');
+  const resultsEl = $('gearMatchResults');
+  if (!selectEl || !chipsEl || !resultsEl) return;
+
+  const cat = state.gearCategory;
+  const catalog = getGearCatalogForCategory(cat);
+  if (!catalog.some((i) => i.id === state.selectedGearId)) {
+    state.selectedGearId = catalog[0]?.id || '';
+  }
+
+  document.querySelectorAll('[data-gear-cat]').forEach((btn) => {
+    const active = btn.dataset.gearCat === cat;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  selectEl.innerHTML = catalog
+    .map(
+      (item) =>
+        `<option value="${escapeHtml(item.id)}" ${item.id === state.selectedGearId ? 'selected' : ''}>${escapeHtml(item.name)}</option>`
+    )
+    .join('');
+
+  chipsEl.innerHTML = catalog
+    .map(
+      (item) => `
+        <button
+          type="button"
+          class="chip-btn ${item.id === state.selectedGearId ? 'active' : ''}"
+          data-gear-pick="${escapeHtml(item.id)}"
+        >${escapeHtml(item.name)}</button>
+      `
+    )
+    .join('');
+
+  chipsEl.querySelectorAll('[data-gear-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedGearId = btn.dataset.gearPick;
+      renderGearMatcher();
+      renderQuiverTable();
+    });
+  });
+
+  const match = findMatchingGear(cat, state.selectedGearId);
+  resultsEl.innerHTML = `
+    <div class="matcher-selected-banner">
+      <div class="matcher-selected-title">${escapeHtml(match.selected.name)}</div>
+      <div class="matcher-selected-sub mono">${escapeHtml(match.selected.subtitle)}</div>
+    </div>
+    <div class="matcher-groups">
+      ${match.groups
+        .map(
+          (g) => `
+          <div class="matcher-group">
+            <h3 class="matcher-group-title">${escapeHtml(g.title)}</h3>
+            <div class="matcher-cards">
+              ${
+                g.items.length
+                  ? g.items
+                      .map(
+                        (item) => `
+                        <button
+                          type="button"
+                          class="matcher-item-card"
+                          data-pivot-cat="${escapeHtml(g.category)}"
+                          data-pivot-id="${escapeHtml(item.id)}"
+                        >
+                          <div class="matcher-item-top">
+                            <strong>${escapeHtml(item.name)}</strong>
+                            ${item.badge ? `<span class="matcher-item-badge ${item.badge === 'Ideal' ? 'ideal' : ''}">${escapeHtml(item.badge)}</span>` : ''}
+                          </div>
+                          <div class="matcher-item-detail">${escapeHtml(item.detail)}</div>
+                        </button>
+                      `
+                      )
+                      .join('')
+                  : '<div class="empty-state">No matching items in quiver.</div>'
+              }
+            </div>
+          </div>
+        `
+        )
+        .join('')}
+    </div>
+  `;
+
+  resultsEl.querySelectorAll('[data-pivot-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectGearItem(btn.dataset.pivotCat, btn.dataset.pivotId);
+    });
+  });
 }
 
 function renderCalculator() {
@@ -1209,16 +1425,25 @@ function renderQuiverTable() {
     (w) => `<strong>${escapeHtml(w.name)}</strong> (${escapeHtml(w.windRangeMph)} · ${escapeHtml(w.role)})`
   ).join(' · ');
 
-  const sailRows = QUIVER_SAILS.map(
-    (s) => `
-      <tr>
+  const sailRows = QUIVER_SAILS.map((s) => {
+    const isSelected = state.gearCategory === 'sail' && state.selectedGearId === s.id;
+    return `
+      <tr class="quiver-sail-row ${isSelected ? 'selected-row' : ''}" data-quiver-sail="${escapeHtml(s.id)}">
         <td><strong>${escapeHtml(s.name)}</strong></td>
         <td class="mono">${s.luff ?? '—'}</td>
         <td class="mono">${escapeHtml(s.mast || '—')}</td>
         <td class="mono">${s.boom ?? '—'}</td>
         <td style="text-align:left;">${escapeHtml(s.boomGear || '—')}</td>
-      </tr>`
-  ).join('');
+      </tr>`;
+  }).join('');
+
+  const mastsList = QUIVER_MASTS.map(
+    (m) => `<strong>${escapeHtml(m.name)}</strong> (${escapeHtml(m.notes)})`
+  ).join(' · ');
+
+  const boomsList = QUIVER_BOOMS.map(
+    (b) => `<strong>${escapeHtml(b.name)}</strong> (${escapeHtml(b.notes)})`
+  ).join(' · ');
 
   const boardsList = QUIVER_BOARDS.map(
     (b) => `<strong>${escapeHtml(b.name)}</strong> (${escapeHtml(b.role)})`
@@ -1240,10 +1465,19 @@ function renderQuiverTable() {
       </thead>
       <tbody>${sailRows}</tbody>
     </table>
-    <div style="padding:10px 12px;font-size:0.75rem;color:var(--ink-secondary);border-top:1px solid var(--border);line-height:1.5;">
-      <strong>Windsurf Boards:</strong> ${boardsList}
+    <div style="padding:10px 12px;font-size:0.75rem;color:var(--ink-secondary);border-top:1px solid var(--border);line-height:1.55;">
+      <div><strong>Masts:</strong> ${mastsList}</div>
+      <div style="margin-top:6px;"><strong>Booms:</strong> ${boomsList}</div>
+      <div style="margin-top:6px;"><strong>Windsurf Boards:</strong> ${boardsList}</div>
     </div>
   `;
+
+  wrap.querySelectorAll('[data-quiver-sail]').forEach((row) => {
+    row.addEventListener('click', () => {
+      selectGearItem('sail', row.dataset.quiverSail);
+      $('gearMatcherCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
 }
 
 function renderOriginalLinks() {
@@ -1359,6 +1593,38 @@ function wireEvents() {
 
   $('calcWindSlider').addEventListener('input', renderCalculator);
   $('calcGustSlider').addEventListener('input', renderCalculator);
+
+  // Interactive Gear Matcher events
+  document.querySelectorAll('[data-gear-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cat = btn.dataset.gearCat;
+      const firstId = getGearCatalogForCategory(cat)[0]?.id || '';
+      selectGearItem(cat, firstId);
+    });
+  });
+  if ($('gearMatcherSelect')) {
+    $('gearMatcherSelect').addEventListener('change', (e) => {
+      state.selectedGearId = e.target.value;
+      renderGearMatcher();
+      renderQuiverTable();
+    });
+  }
+  if ($('inspectCalcSailBtn')) {
+    $('inspectCalcSailBtn').addEventListener('click', () => {
+      const windMph = Number($('calcWindSlider').value);
+      const gustMph = windMph + Number($('calcGustSlider').value);
+      const rec = recommendGear(windMph, gustMph);
+      const matchedSail =
+        QUIVER_SAILS.find((s) => s.name === rec.windsurfSail) ||
+        QUIVER_SAILS.find((s) => rec.windsurfSail.includes(String(s.size)));
+      if (matchedSail) {
+        selectGearItem('sail', matchedSail.id);
+      } else {
+        selectGearItem('board', 'windsurfer-lt');
+      }
+      $('gearMatcherCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
 
   // Lightbox controls
   $('lightboxClose').addEventListener('click', closeLightbox);

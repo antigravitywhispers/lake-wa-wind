@@ -11,41 +11,58 @@ export const RIDER_PROFILE = {
 };
 
 export const QUIVER_WINGS = [
-  { size: 5.0, name: '5m Wing', windRangeMph: '18+ mph', role: 'Lit & high-wind Lake WA wingfoiling' },
-  { size: 6.0, name: '6m Wing', windRangeMph: '12–18 mph', role: 'Daily-driver powered wing' },
-  { size: 8.0, name: '8m Wing', windRangeMph: '8–12 mph', role: 'Light-wind 8 mph baseline lift' },
+  { id: 'wing-5m', size: 5.0, name: '5m Wing', windRangeMph: '18+ mph', role: 'Lit & high-wind Lake WA wingfoiling', comparableSailMin: 4.7, comparableSailMax: 6.3 },
+  { id: 'wing-6m', size: 6.0, name: '6m Wing', windRangeMph: '12–18 mph', role: 'Daily-driver powered wing', comparableSailMin: 6.3, comparableSailMax: 8.5 },
+  { id: 'wing-8m', size: 8.0, name: '8m Wing', windRangeMph: '8–12 mph', role: 'Light-wind 8 mph baseline lift', comparableSailMin: 8.5, comparableSailMax: 12.0 },
+];
+
+export const QUIVER_MASTS = [
+  { id: '400-rdm', name: '400 RDM', lengthCm: 400, diameter: 'RDM', notes: 'Small / high-wind sails (3.2–5.2)' },
+  { id: '430-rdm', name: '430 RDM', lengthCm: 430, diameter: 'RDM', notes: 'IMCS 21 · daily Lake WA RDM sails (4.7–6.3)' },
+  { id: '460-sdm', name: '460 SDM', lengthCm: 460, diameter: 'SDM', notes: 'Powered freeride sails (7.0–8.0)' },
+  { id: '490-sdm', name: '490 SDM', lengthCm: 490, diameter: 'SDM', notes: 'Light-wind big freeride sails (8.5–9.0)' },
+  { id: '550-sdm', name: '550 SDM', lengthCm: 550, diameter: 'SDM', notes: 'Ultra-lightwind Formula sail (12.0)' },
+];
+
+export const QUIVER_BOOMS = [
+  { id: 'carbon-130-180', name: 'Carbon 130–180', minCm: 130, maxCm: 180, notes: 'Small sails (3.2–4.2)' },
+  { id: 'skinny-150-200', name: 'Skinny 150–200', minCm: 150, maxCm: 200, notes: 'Daily RDM quiver (4.2–6.3)' },
+  { id: 'chinook-160-226', name: 'Chinook Carbon 160–226', minCm: 160, maxCm: 226, notes: 'Mid-to-large freeride (6.3–8.5)' },
+  { id: 'north-205-255', name: 'North 205–255', minCm: 205, maxCm: 255, notes: 'Big freeride sails (8.5–9.0)' },
+  { id: 'lt-180-240', name: 'LT 180–240', minCm: 180, maxCm: 240, notes: 'Windsurfer LT & 9.0 Retro' },
+  { id: 'carbon-race-245', name: 'Carbon Race 245+', minCm: 245, maxCm: 295, notes: 'Formula 12.0 race boom' },
 ];
 
 export const QUIVER_SAILS = [
-  { size: 3.2, name: '3.2 Northwave', luff: null, mast: '400 RDM', boom: null, boomGear: 'Carbon 130–180' },
-  { size: 3.7, name: '3.7 Northwave', luff: null, mast: '400 RDM', boom: null, boomGear: 'Carbon 130–180' },
-  { size: 4.2, name: '4.2 Vfree', luff: 391, mast: '400 RDM', boom: 151, boomGear: 'Carbon 130–180 / Skinny 150–200' },
-  { size: 4.7, name: '4.7 Northwave', luff: null, mast: '400 RDM', boom: null, boomGear: 'Skinny 150–200' },
-  { size: 4.7, name: '4.7 Neil Pryde', luff: 415, mast: '430 RDM (IMCS 21)', boom: 163, boomGear: 'Skinny 150–200' },
-  { size: 5.0, name: '5.0 Sailworks Retro', luff: 429, mast: '400 / 430 RDM', boom: 170, boomGear: 'Skinny 150–200' },
-  { size: 5.2, name: '5.2 Aerotech', luff: 420, mast: '400 RDM', boom: 167, boomGear: 'Skinny 150–200' },
-  { size: 5.6, name: '5.6 Sailworks Syncro', luff: 451, mast: '430 RDM', boom: 182, boomGear: 'Skinny 150–200' },
-  { size: 5.9, name: '5.9 Ezzy', luff: 460, mast: '430 RDM', boom: 184, boomGear: 'Skinny 150–200' },
-  { size: 6.3, name: '6.3 Goya', luff: 457, mast: '430 RDM', boom: 179, boomGear: 'Skinny 150–200 / Chinook 160–226' },
-  { size: 7.0, name: '7.0 Sailworks', luff: 484, mast: '460 SDM', boom: 203, boomGear: 'Chinook Carbon 160–226' },
-  { size: 8.0, name: '8.0 Maui', luff: 487, mast: '460 SDM', boom: 208, boomGear: 'Chinook Carbon 160–226' },
-  { size: 8.5, name: '8.5 Goya Mark', luff: null, mast: '490 SDM', boom: null, boomGear: 'Chinook Carbon 160–226' },
-  { size: 8.5, name: '8.5 Sailworks Retro', luff: 511, mast: '490 SDM', boom: 221, boomGear: 'Chinook 160–226 / North 205–255' },
-  { size: 9.0, name: '9.0 Sailworks Retro', luff: 515, mast: '490 SDM', boom: 227, boomGear: 'North 205–255 / LT 180–240' },
-  { size: 12.0, name: '12.0 Warp Formula', luff: null, mast: '550 SDM', boom: null, boomGear: 'Carbon Race 245+' },
+  { id: '3.2-northwave', size: 3.2, name: '3.2 Northwave', luff: null, mast: '400 RDM', mastIds: ['400-rdm'], boom: null, boomGear: 'Carbon 130–180', boomIds: ['carbon-130-180'], windRangeMph: '32+ mph' },
+  { id: '3.7-northwave', size: 3.7, name: '3.7 Northwave', luff: null, mast: '400 RDM', mastIds: ['400-rdm'], boom: null, boomGear: 'Carbon 130–180', boomIds: ['carbon-130-180'], windRangeMph: '29–36 mph' },
+  { id: '4.2-vfree', size: 4.2, name: '4.2 Vfree', luff: 391, mast: '400 RDM', mastIds: ['400-rdm'], boom: 151, boomGear: 'Carbon 130–180 / Skinny 150–200', boomIds: ['carbon-130-180', 'skinny-150-200'], windRangeMph: '26–33 mph' },
+  { id: '4.7-northwave', size: 4.7, name: '4.7 Northwave', luff: null, mast: '400 RDM', mastIds: ['400-rdm'], boom: null, boomGear: 'Skinny 150–200', boomIds: ['skinny-150-200'], windRangeMph: '24–30 mph' },
+  { id: '4.7-neil-pryde', size: 4.7, name: '4.7 Neil Pryde', luff: 415, mast: '430 RDM (IMCS 21)', mastIds: ['430-rdm'], boom: 163, boomGear: 'Skinny 150–200', boomIds: ['skinny-150-200'], windRangeMph: '24–30 mph' },
+  { id: '5.0-sailworks-retro', size: 5.0, name: '5.0 Sailworks Retro', luff: 429, mast: '400 / 430 RDM', mastIds: ['400-rdm', '430-rdm'], boom: 170, boomGear: 'Skinny 150–200', boomIds: ['skinny-150-200'], windRangeMph: '22–28 mph' },
+  { id: '5.2-aerotech', size: 5.2, name: '5.2 Aerotech', luff: 420, mast: '400 RDM', mastIds: ['400-rdm'], boom: 167, boomGear: 'Skinny 150–200', boomIds: ['skinny-150-200'], windRangeMph: '21–27 mph' },
+  { id: '5.6-sailworks-syncro', size: 5.6, name: '5.6 Sailworks Syncro', luff: 451, mast: '430 RDM', mastIds: ['430-rdm'], boom: 182, boomGear: 'Skinny 150–200', boomIds: ['skinny-150-200'], windRangeMph: '19–26 mph' },
+  { id: '5.9-ezzy', size: 5.9, name: '5.9 Ezzy', luff: 460, mast: '430 RDM', mastIds: ['430-rdm'], boom: 184, boomGear: 'Skinny 150–200', boomIds: ['skinny-150-200'], windRangeMph: '18–24 mph' },
+  { id: '6.3-goya', size: 6.3, name: '6.3 Goya', luff: 457, mast: '430 RDM', mastIds: ['430-rdm'], boom: 179, boomGear: 'Skinny 150–200 / Chinook 160–226', boomIds: ['skinny-150-200', 'chinook-160-226'], windRangeMph: '16–22 mph' },
+  { id: '7.0-sailworks', size: 7.0, name: '7.0 Sailworks', luff: 484, mast: '460 SDM', mastIds: ['460-sdm'], boom: 203, boomGear: 'Chinook Carbon 160–226', boomIds: ['chinook-160-226'], windRangeMph: '14–20 mph' },
+  { id: '8.0-maui', size: 8.0, name: '8.0 Maui', luff: 487, mast: '460 SDM', mastIds: ['460-sdm'], boom: 208, boomGear: 'Chinook Carbon 160–226', boomIds: ['chinook-160-226'], windRangeMph: '12–17 mph' },
+  { id: '8.5-goya-mark', size: 8.5, name: '8.5 Goya Mark', luff: null, mast: '490 SDM', mastIds: ['490-sdm'], boom: null, boomGear: 'Chinook Carbon 160–226', boomIds: ['chinook-160-226'], windRangeMph: '11–16 mph' },
+  { id: '8.5-sailworks-retro', size: 8.5, name: '8.5 Sailworks Retro', luff: 511, mast: '490 SDM', mastIds: ['490-sdm'], boom: 221, boomGear: 'Chinook 160–226 / North 205–255', boomIds: ['chinook-160-226', 'north-205-255'], windRangeMph: '10–15 mph' },
+  { id: '9.0-sailworks-retro', size: 9.0, name: '9.0 Sailworks Retro', luff: 515, mast: '490 SDM', mastIds: ['490-sdm'], boom: 227, boomGear: 'North 205–255 / LT 180–240', boomIds: ['north-205-255', 'lt-180-240'], windRangeMph: '9–14 mph' },
+  { id: '12.0-warp-formula', size: 12.0, name: '12.0 Warp Formula', luff: null, mast: '550 SDM', mastIds: ['550-sdm'], boom: null, boomGear: 'Carbon Race 245+', boomIds: ['carbon-race-245'], windRangeMph: '7–12 mph' },
 ];
 
 export const QUIVER_BOARDS = [
-  { name: 'Starboard Kode 98L', volume: 98, role: 'High-wind bump & jump' },
-  { name: 'Dragonfly 115L', volume: 115, role: 'Powered freeride' },
-  { name: 'Fanatic Bee 125L', volume: 125, role: 'Medium-wind freeride (24 lb)' },
-  { name: 'Fanatic Shark 130L', volume: 130, role: 'All-around lake freeride' },
-  { name: 'JP Xcite Ride 145L', volume: 145, role: 'Light-wind freeride (20 lb)' },
-  { name: 'Mistral Vfree 150L', volume: 150, role: 'Light-wind big-sail freeride' },
-  { name: 'Formula Board', volume: 160, role: 'Ultra-lightwind 9.0–12.0 planing' },
-  { name: 'Windsurfer LT', volume: 229, role: 'Sub-planing / longboard cruise' },
-  { name: 'Goya Surf Trainer 190L', volume: 190, role: 'Cruising / lightwind' },
-  { name: 'Bic Lambada 205L', volume: 205, role: 'Cruising / lightwind' },
+  { id: 'kode-98', name: 'Starboard Kode 98L', volume: 98, role: 'High-wind bump & jump', minSail: 3.2, maxSail: 5.9, idealMinSail: 4.2, idealMaxSail: 5.6 },
+  { id: 'dragonfly-115', name: 'Dragonfly 115L', volume: 115, role: 'Powered freeride', minSail: 4.7, maxSail: 6.5, idealMinSail: 5.2, idealMaxSail: 6.3 },
+  { id: 'bee-125', name: 'Fanatic Bee 125L', volume: 125, role: 'Medium-wind freeride (24 lb)', minSail: 5.2, maxSail: 7.5, idealMinSail: 5.6, idealMaxSail: 7.0 },
+  { id: 'shark-130', name: 'Fanatic Shark 130L', volume: 130, role: 'All-around lake freeride', minSail: 5.9, maxSail: 8.5, idealMinSail: 6.3, idealMaxSail: 8.0 },
+  { id: 'xcite-145', name: 'JP Xcite Ride 145L', volume: 145, role: 'Light-wind freeride (20 lb)', minSail: 6.3, maxSail: 9.0, idealMinSail: 7.0, idealMaxSail: 8.5 },
+  { id: 'vfree-150', name: 'Mistral Vfree 150L', volume: 150, role: 'Light-wind big-sail freeride', minSail: 7.0, maxSail: 9.0, idealMinSail: 7.5, idealMaxSail: 9.0 },
+  { id: 'formula-160', name: 'Formula Board', volume: 160, role: 'Ultra-lightwind 9.0–12.0 planing', minSail: 8.5, maxSail: 12.0, idealMinSail: 9.0, idealMaxSail: 12.0 },
+  { id: 'windsurfer-lt', name: 'Windsurfer LT', volume: 229, role: 'Sub-planing / longboard cruise', minSail: 4.2, maxSail: 9.0, idealMinSail: 5.0, idealMaxSail: 7.0 },
+  { id: 'surf-trainer-190', name: 'Goya Surf Trainer 190L', volume: 190, role: 'Cruising / lightwind', minSail: 3.2, maxSail: 7.0, idealMinSail: 3.7, idealMaxSail: 5.9 },
+  { id: 'lambada-205', name: 'Bic Lambada 205L', volume: 205, role: 'Cruising / lightwind', minSail: 3.2, maxSail: 7.0, idealMinSail: 3.7, idealMaxSail: 5.9 },
 ];
 
 export function formatSailSpec(sail) {
@@ -736,5 +753,216 @@ export function classifyCamFreshness(fetchedAtMs, nowMs = Date.now()) {
     ageMs,
     ageMinutes,
     ageText,
+  };
+}
+
+function uniqueById(list) {
+  const seen = new Set();
+  return list.filter((item) => {
+    if (!item || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
+function matchBoardsForSailSize(size) {
+  const matched = QUIVER_BOARDS.filter((b) => size >= b.minSail && size <= b.maxSail).map((b) => {
+    const isIdeal = size >= b.idealMinSail && size <= b.idealMaxSail;
+    return {
+      id: b.id,
+      name: b.name,
+      detail: `${b.volume}L · ${b.role}`,
+      badge: isIdeal ? 'Ideal' : 'Compatible',
+      isIdeal,
+    };
+  });
+  matched.sort((a, b) => Number(b.isIdeal) - Number(a.isIdeal));
+  return matched;
+}
+
+/**
+ * Find compatible gear across Thomas's quiver for any selected sail, board, mast, boom, or wing.
+ */
+export function findMatchingGear(category, itemId) {
+  if (category === 'sail') {
+    const sail = QUIVER_SAILS.find((s) => s.id === itemId || s.name === itemId) || QUIVER_SAILS[0];
+    const masts = QUIVER_MASTS.filter((m) => sail.mastIds.includes(m.id)).map((m) => ({
+      id: m.id,
+      name: m.name,
+      detail: m.notes,
+      badge: m.diameter,
+    }));
+    const booms = QUIVER_BOOMS.filter((b) => sail.boomIds.includes(b.id)).map((b) => ({
+      id: b.id,
+      name: b.name,
+      detail: `${b.minCm}–${b.maxCm} cm · ${b.notes}`,
+      badge: sail.boom ? `Set ${sail.boom} cm` : 'Fits',
+    }));
+    const boards = matchBoardsForSailSize(sail.size);
+    return {
+      category: 'sail',
+      selected: {
+        id: sail.id,
+        name: sail.name,
+        subtitle: `${formatSailSpec(sail) || sail.mast} · Wind ~${sail.windRangeMph}`,
+      },
+      groups: [
+        { title: 'Compatible Masts', category: 'mast', items: masts },
+        { title: 'Compatible Booms', category: 'boom', items: booms },
+        { title: 'Recommended Boards', category: 'board', items: boards },
+      ],
+    };
+  }
+
+  if (category === 'mast') {
+    const mast = QUIVER_MASTS.find((m) => m.id === itemId || m.name === itemId) || QUIVER_MASTS[0];
+    const sails = QUIVER_SAILS.filter((s) => s.mastIds.includes(mast.id));
+    const booms = uniqueById(
+      sails.flatMap((s) => QUIVER_BOOMS.filter((b) => s.boomIds.includes(b.id)))
+    ).map((b) => ({
+      id: b.id,
+      name: b.name,
+      detail: `${b.minCm}–${b.maxCm} cm · ${b.notes}`,
+      badge: 'Fits sails',
+    }));
+    const boards = uniqueById(sails.flatMap((s) => matchBoardsForSailSize(s.size)));
+    return {
+      category: 'mast',
+      selected: {
+        id: mast.id,
+        name: mast.name,
+        subtitle: `${mast.lengthCm} cm ${mast.diameter} · ${mast.notes}`,
+      },
+      groups: [
+        {
+          title: `Compatible Sails (${sails.length})`,
+          category: 'sail',
+          items: sails.map((s) => ({
+            id: s.id,
+            name: s.name,
+            detail: `${s.luff ? `Luff ${s.luff} · ` : ''}${s.boom ? `Boom ${s.boom} · ` : ''}~${s.windRangeMph}`,
+            badge: `${s.size} m²`,
+          })),
+        },
+        { title: 'Matching Booms', category: 'boom', items: booms },
+        { title: 'Recommended Boards', category: 'board', items: boards },
+      ],
+    };
+  }
+
+  if (category === 'boom') {
+    const boom = QUIVER_BOOMS.find((b) => b.id === itemId || b.name === itemId) || QUIVER_BOOMS[0];
+    const sails = QUIVER_SAILS.filter((s) => s.boomIds.includes(boom.id));
+    const masts = uniqueById(
+      sails.flatMap((s) => QUIVER_MASTS.filter((m) => s.mastIds.includes(m.id)))
+    ).map((m) => ({
+      id: m.id,
+      name: m.name,
+      detail: m.notes,
+      badge: m.diameter,
+    }));
+    const boards = uniqueById(sails.flatMap((s) => matchBoardsForSailSize(s.size)));
+    return {
+      category: 'boom',
+      selected: {
+        id: boom.id,
+        name: boom.name,
+        subtitle: `${boom.minCm}–${boom.maxCm} cm · ${boom.notes}`,
+      },
+      groups: [
+        {
+          title: `Compatible Sails (${sails.length})`,
+          category: 'sail',
+          items: sails.map((s) => ({
+            id: s.id,
+            name: s.name,
+            detail: `${s.boom ? `Boom ${s.boom} cm · ` : ''}Mast ${s.mast}`,
+            badge: `${s.size} m²`,
+          })),
+        },
+        { title: 'Required Masts', category: 'mast', items: masts },
+        { title: 'Recommended Boards', category: 'board', items: boards },
+      ],
+    };
+  }
+
+  if (category === 'board') {
+    const board = QUIVER_BOARDS.find((b) => b.id === itemId || b.name === itemId) || QUIVER_BOARDS[0];
+    const sails = QUIVER_SAILS.filter((s) => s.size >= board.minSail && s.size <= board.maxSail)
+      .map((s) => {
+        const isIdeal = s.size >= board.idealMinSail && s.size <= board.idealMaxSail;
+        return { sail: s, isIdeal };
+      })
+      .sort((a, b) => Number(b.isIdeal) - Number(a.isIdeal));
+    const masts = uniqueById(
+      sails.flatMap(({ sail }) => QUIVER_MASTS.filter((m) => sail.mastIds.includes(m.id)))
+    ).map((m) => ({
+      id: m.id,
+      name: m.name,
+      detail: m.notes,
+      badge: m.diameter,
+    }));
+    const booms = uniqueById(
+      sails.flatMap(({ sail }) => QUIVER_BOOMS.filter((b) => sail.boomIds.includes(b.id)))
+    ).map((b) => ({
+      id: b.id,
+      name: b.name,
+      detail: `${b.minCm}–${b.maxCm} cm · ${b.notes}`,
+      badge: 'Fits',
+    }));
+    return {
+      category: 'board',
+      selected: {
+        id: board.id,
+        name: board.name,
+        subtitle: `${board.volume}L · ${board.role} · Ideal sails ${board.idealMinSail}–${board.idealMaxSail} m²`,
+      },
+      groups: [
+        {
+          title: `Recommended Sails (${sails.length})`,
+          category: 'sail',
+          items: sails.map(({ sail, isIdeal }) => ({
+            id: sail.id,
+            name: sail.name,
+            detail: `${formatSailSpec(sail)} · ~${sail.windRangeMph}`,
+            badge: isIdeal ? 'Ideal' : 'Compatible',
+          })),
+        },
+        { title: 'Matching Masts', category: 'mast', items: masts },
+        { title: 'Matching Booms', category: 'boom', items: booms },
+      ],
+    };
+  }
+
+  // Wing category
+  const wing = QUIVER_WINGS.find((w) => w.id === itemId || w.name === itemId) || QUIVER_WINGS[1];
+  const compSails = QUIVER_SAILS.filter(
+    (s) => s.size >= wing.comparableSailMin && s.size <= wing.comparableSailMax
+  );
+  const compBoards = uniqueById(compSails.flatMap((s) => matchBoardsForSailSize(s.size)));
+  return {
+    category: 'wing',
+    selected: {
+      id: wing.id,
+      name: wing.name,
+      subtitle: `${wing.windRangeMph} · ${wing.role}`,
+    },
+    groups: [
+      {
+        title: 'Equivalent Windsurf Sails (Same Wind Range)',
+        category: 'sail',
+        items: compSails.map((s) => ({
+          id: s.id,
+          name: s.name,
+          detail: `${formatSailSpec(s)} · ~${s.windRangeMph}`,
+          badge: `${s.size} m²`,
+        })),
+      },
+      {
+        title: 'Equivalent Windsurf Boards',
+        category: 'board',
+        items: compBoards,
+      },
+    ],
   };
 }

@@ -40,7 +40,8 @@
         <button type="button" data-tab="now" class="active">Now</button>
         <button type="button" data-tab="cams">Webcams</button>
         <button type="button" data-tab="forecast">Forecast</button>
-        <button type="button" data-tab="buoy">Buoy &amp; Gear</button>
+        <button type="button" data-tab="historical">Historical</button>
+        <button type="button" data-tab="gear">Gear</button>
       </nav>
 
       <div class="header-controls">
@@ -314,13 +315,13 @@
         </article>
       </section>
 
-      <!-- ==================== TAB 4: BUOY & GEAR ==================== -->
-      <section id="tab-buoy" class="tab-panel" aria-label="Lake Washington Buoy and Gear Calculator">
+      <!-- ==================== TAB 4: HISTORICAL ==================== -->
+      <section id="tab-historical" class="tab-panel" aria-label="Historical Buoy and Sensor Timeseries">
         <article class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">King County Lake Washington Buoy</h2>
-              <p class="card-subtitle">Mid-lake profiling buoy meteorology &amp; surface water temperature</p>
+              <h2 class="card-title">King County Buoy · 24h Wind History</h2>
+              <p class="card-subtitle">Mid-lake profiling buoy sustained wind, gusts &amp; surface water telemetry</p>
             </div>
             <a
               class="btn"
@@ -337,6 +338,66 @@
           <div id="buoyExtraNote" class="rigging-note"></div>
         </article>
 
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">24-Hour Temperature History</h2>
+              <p class="card-subtitle">King County buoy air temperature curve &amp; surface lake water temp</p>
+            </div>
+          </div>
+          <div id="buoyTempChart" class="chart-wrap"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Recent Sensor Observations</h2>
+              <p class="card-subtitle">Latest wind, gusts, air temperature &amp; reading age across Lake WA sensors</p>
+            </div>
+          </div>
+          <div id="historicalSensorsWrap" class="matrix-scroll"></div>
+        </article>
+
+        <!-- Direct Original Resource Directory -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Original Source Links</h2>
+              <p class="card-subtitle">One-tap access to every upstream resource</p>
+            </div>
+          </div>
+          <div id="resourceLinksGrid" class="links-grid"></div>
+        </article>
+      </section>
+
+      <!-- ==================== TAB 5: GEAR ==================== -->
+      <section id="tab-gear" class="tab-panel" aria-label="Gear Matcher, Sizing Calculator and Quiver">
+        <!-- Interactive Quiver Gear Matcher -->
+        <article id="gearMatcherCard" class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Interactive Gear Matcher</h2>
+              <p class="card-subtitle">Pick any sail, board, mast, boom, or wing to see compatible gear from your quiver</p>
+            </div>
+          </div>
+
+          <div class="matcher-categories" role="tablist" aria-label="Gear category">
+            <button type="button" class="chip-btn active" data-gear-cat="sail" role="tab" aria-selected="true">Sails</button>
+            <button type="button" class="chip-btn" data-gear-cat="board" role="tab" aria-selected="false">Boards</button>
+            <button type="button" class="chip-btn" data-gear-cat="mast" role="tab" aria-selected="false">Masts</button>
+            <button type="button" class="chip-btn" data-gear-cat="boom" role="tab" aria-selected="false">Booms</button>
+            <button type="button" class="chip-btn" data-gear-cat="wing" role="tab" aria-selected="false">Wings</button>
+          </div>
+
+          <div class="matcher-select-row">
+            <label for="gearMatcherSelect" class="matcher-select-label">Selected gear:</label>
+            <select id="gearMatcherSelect" class="matcher-select"></select>
+          </div>
+
+          <div id="gearPickerChips" class="matcher-picker-chips"></div>
+          <div id="gearMatchResults" class="matcher-results"></div>
+        </article>
+
         <!-- Interactive 185 lb Powered-Up Gear Calculator -->
         <article class="card">
           <div class="card-header">
@@ -344,6 +405,7 @@
               <h2 class="card-title">Sail &amp; Wing Sizing Calculator</h2>
               <p class="card-subtitle">Calibrated for 185 lbs · 8 mph foiling baseline · powered-up bias</p>
             </div>
+            <button type="button" id="inspectCalcSailBtn" class="btn">Match Sail ↑</button>
           </div>
 
           <div class="slider-row">
@@ -383,21 +445,10 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">My Quiver &amp; Rigging Specs</h2>
-              <p class="card-subtitle">Quick parking-lot luff, mast, boom &amp; board reference</p>
+              <p class="card-subtitle">Quick parking-lot luff, mast, boom &amp; board reference · tap any sail to match</p>
             </div>
           </div>
           <div id="quiverTableWrap" class="matrix-scroll"></div>
-        </article>
-
-        <!-- Direct Original Resource Directory -->
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">Original Source Links</h2>
-              <p class="card-subtitle">One-tap access to every upstream resource</p>
-            </div>
-          </div>
-          <div id="resourceLinksGrid" class="links-grid"></div>
         </article>
       </section>
     </main>
@@ -451,12 +502,19 @@
         </svg>
         <span>Forecast</span>
       </button>
-      <button type="button" data-tab="buoy">
+      <button type="button" data-tab="historical">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="9" />
-          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+          <polyline points="12 7 12 12 15.5 14" />
         </svg>
-        <span>Buoy &amp; Gear</span>
+        <span>History</span>
+      </button>
+      <button type="button" data-tab="gear">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L19 20H5L12 2Z" />
+          <line x1="12" y1="2" x2="12" y2="20" />
+        </svg>
+        <span>Gear</span>
       </button>
     </nav>
 
