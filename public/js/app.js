@@ -16,7 +16,7 @@ import {
   QUIVER_SAILS,
   QUIVER_BOARDS,
 } from './wind-engine.js';
-import { renderMultiModelChart, renderBuoyHistoryChart, renderStationMap } from './charts.js';
+import { renderMultiModelChart, renderBuoyHistoryChart, renderStationMap, MODEL_COLORS } from './charts.js';
 import { buildDemoBundle } from './demo-data.js';
 
 const KIRKLAND_CAM = {
@@ -51,6 +51,7 @@ const state = {
   unit: VALID_UNITS.has(savedUnit) ? savedUnit : 'mph',
   theme: localStorage.getItem('lww_theme') || 'light',
   spot: 'central',
+  hiddenModels: new Set(),
   selectedHourIdx: 0,
   selectedMapStationKey: null,
   epinomoHour: 18,
@@ -820,8 +821,62 @@ function closeLightbox() {
 
 function renderForecast() {
   const fc = state.data.forecast;
-  const models = fc?.models || [];
+  const allModels = fc?.models || [];
   const unitLbl = formatUnitLabel(state.unit);
+
+  // Model visibility checkboxes (all enabled by default)
+  const filterBar = $('modelFilterBar');
+  if (filterBar) {
+    if (allModels.length) {
+      const hiddenCount = allModels.filter((m) => state.hiddenModels.has(m.key)).length;
+      filterBar.innerHTML = `
+        <span class="model-filter-label">Models:</span>
+        ${allModels
+          .map((m) => {
+            const checked = !state.hiddenModels.has(m.key);
+            const color = MODEL_COLORS[m.key] || '#0c7c92';
+            return `
+              <label class="model-checkbox-chip ${checked ? 'checked' : 'unchecked'}" style="--model-col:${color}">
+                <input type="checkbox" data-model-toggle="${escapeHtml(m.key)}" ${checked ? 'checked' : ''} />
+                <span class="legend-swatch" style="background:${color}"></span>
+                <span>${escapeHtml(m.shortName || m.name)}</span>
+              </label>
+            `;
+          })
+          .join('')}
+        ${hiddenCount > 0 ? '<button type="button" id="showAllModelsBtn" class="chip-btn">Show all</button>' : ''}
+      `;
+      filterBar.querySelectorAll('[data-model-toggle]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const key = cb.dataset.modelToggle;
+          if (cb.checked) state.hiddenModels.delete(key);
+          else state.hiddenModels.add(key);
+          renderForecast();
+        });
+      });
+      const showAllBtn = $('showAllModelsBtn');
+      if (showAllBtn) {
+        showAllBtn.addEventListener('click', () => {
+          state.hiddenModels.clear();
+          renderForecast();
+        });
+      }
+    } else {
+      filterBar.innerHTML = '';
+    }
+  }
+
+  const models = allModels.filter((m) => !state.hiddenModels.has(m.key));
+
+  if (allModels.length && !models.length) {
+    $('forecastChart').innerHTML = '<div class="empty-state">All forecast models are hidden — check one or more models above.</div>';
+    $('selectedHourBar').innerHTML = '<span>No forecast models selected.</span>';
+    $('foilingWindows').innerHTML = '<div class="empty-state">Enable at least one forecast model above to see foiling windows.</div>';
+    $('modelMatrixWrap').innerHTML = '<div class="empty-state">Enable at least one forecast model above to view the hourly matrix.</div>';
+    renderSspForecastEmbed();
+    updateEpinomoControls();
+    return;
+  }
 
   // Align 36 hours for chart, selected bar, window highlights & matrix
   const basePoints = models[0]?.points || [];

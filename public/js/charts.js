@@ -8,7 +8,7 @@ import {
   MPH_TO_KPH,
 } from './wind-engine.js';
 
-const MODEL_COLORS = {
+export const MODEL_COLORS = {
   hrrr: '#0c7c92',
   ecmwf: '#d97706',
   gfs: '#2563eb',
