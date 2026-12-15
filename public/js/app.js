@@ -18,7 +18,8 @@ import { buildDemoBundle } from './demo-data.js';
 const KIRKLAND_CAM = {
   id: 'kirkland-marina',
   title: 'Kirkland Marina Park Dock',
-  imageUrl: 'https://marinacam.kirklandwa.gov/jpg/image.jpg',
+  imageUrl: '/api/cam-proxy?id=kirkland',
+  fallbackImageUrl: 'https://marinacam.kirklandwa.gov/jpg/image.jpg',
   compassDirection: 'W',
   source: 'City of Kirkland',
   mapUrl:
@@ -225,6 +226,7 @@ function buildCameraList() {
     title: 'Sail Sand Point Live Cam',
     imageUrl: sspCamInfo.type === 'image' ? sspCamInfo.url : null,
     iframeUrl: sspCamInfo.type === 'iframe' ? sspCamInfo.url : null,
+    videoUrl: sspCamInfo.type === 'video' ? sspCamInfo.url : null,
     compassDirection: 'E',
     source: 'Sail Sand Point',
     mapUrl: sspCamInfo.url || 'https://www.sailsandpoint.org/current-conditions/',
@@ -403,19 +405,23 @@ function renderCamCard(cam, idx) {
   let mediaInner = '';
   if (cam.iframeUrl) {
     mediaInner = `<iframe src="${escapeHtml(cam.iframeUrl)}" title="${escapeHtml(cam.title)}" loading="lazy" allowfullscreen></iframe>`;
+  } else if (cam.videoUrl) {
+    mediaInner = `<video src="${escapeHtml(cam.videoUrl)}" controls muted playsinline style="width:100%;height:100%;object-fit:cover;"></video>`;
   } else if (cam.imageUrl) {
     const src = cacheBustUrl(cam.imageUrl, state.camCacheBust);
+    const retrySrc = cam.fallbackImageUrl || cam.imageUrl;
     mediaInner = `
       <img
         src="${escapeHtml(src)}"
         alt="${escapeHtml(cam.title)}"
         loading="lazy"
         data-cam-idx="${idx}"
-        onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');"
+        data-retry-src="${escapeHtml(retrySrc)}"
+        onerror="if(!this.dataset.retried && this.dataset.retrySrc && this.dataset.retrySrc !== this.src){this.dataset.retried='1';this.src=this.dataset.retrySrc;return;}this.style.display='none';this.nextElementSibling.classList.remove('hidden');"
       />
       <div class="cam-fallback hidden">
         <strong>${escapeHtml(cam.title)}</strong>
-        <span>Frame unavailable directly — open live view on source site.</span>
+        <span>Camera frame currently unavailable — open live view on source site.</span>
         <a class="btn" href="${escapeHtml(cam.mapUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Open Source ↗</a>
       </div>
     `;
@@ -423,7 +429,7 @@ function renderCamCard(cam, idx) {
     mediaInner = `
       <div class="cam-fallback">
         <strong>${escapeHtml(cam.title)}</strong>
-        <span>Live camera frame loads via ${escapeHtml(cam.source)} when deployed online.</span>
+        <span>Tap below to open the live camera feed on ${escapeHtml(cam.source)}.</span>
         <a class="btn" href="${escapeHtml(cam.mapUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Open Live Cam ↗</a>
       </div>
     `;
