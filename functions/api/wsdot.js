@@ -155,7 +155,7 @@ async function fetchWsdotWeatherStations() {
   for (const feat of features) {
     const a = feat.attributes || {};
     const windMph = toNumber(a.WindSpeed);
-    const gustMph = toNumber(a.WindGustSpeed || a.WindGust);
+    const gustMph = toNumber(a.WindGustSpeed ?? a.WindGust ?? a.MaxWindSpeed ?? a.PeakWindSpeed);
     const dirCardinal = a.CardinalCompassDirection
       ? String(a.CardinalCompassDirection).trim().toUpperCase()
       : null;

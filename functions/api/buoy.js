@@ -126,7 +126,7 @@ function parseMeteorologyTable(table) {
   const dateCol = findCol([/^date/i, /date.*time/i, /time/i]);
   const timeCol = dateCol === 0 && headers[1] && /^time$/i.test(headers[1]) ? 1 : -1;
   const windSpdCol = findCol([/wind.*speed/i, /wind.*avg/i, /wspd/i, /^wind$/i]);
-  const windGustCol = findCol([/gust/i, /wind.*max/i, /max.*wind/i]);
+  const windGustCol = findCol([/gust/i, /wind.*max/i, /max.*wind/i, /peak.*wind/i, /wind.*peak/i, /wmax/i, /max.*spd/i]);
   const windDirCol = findCol([/wind.*dir/i, /wdir/i, /direction/i]);
   const airTempCol = findCol([/air.*temp/i, /temp.*air/i, /^temp/i]);
   const baroCol = findCol([/baro/i, /press/i]);

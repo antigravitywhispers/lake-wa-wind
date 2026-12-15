@@ -1,14 +1,20 @@
 /**
  * Lake Washington Wind & Gear Engine
- * Tuned for: 185 lb rider, 8 mph foiling baseline, prefers slightly larger / powered-up sails & wings,
- * matched directly to Thomas's personal windsurfing quiver & rigging specs.
+ * Tuned for: 185 lb rider, 8 mph wingfoiling baseline, prefers slightly larger / powered-up wings & sails,
+ * matched directly to Thomas's personal wingfoil (5m, 6m, 8m) & windsurfing quiver.
  */
 
 export const RIDER_PROFILE = {
   weightLbs: 185,
   foilingBaselineMph: 8,
-  style: 'Powered-up (slightly larger sails & wings)',
+  style: 'Powered-up (slightly larger wings & sails)',
 };
+
+export const QUIVER_WINGS = [
+  { size: 5.0, name: '5m Wing', windRangeMph: '18+ mph', role: 'Lit & high-wind Lake WA wingfoiling' },
+  { size: 6.0, name: '6m Wing', windRangeMph: '12–18 mph', role: 'Daily-driver powered wing' },
+  { size: 8.0, name: '8m Wing', windRangeMph: '8–12 mph', role: 'Light-wind 8 mph baseline lift' },
+];
 
 export const QUIVER_SAILS = [
   { size: 3.2, name: '3.2 Northwave', luff: null, mast: '400 RDM', boom: null, boomGear: 'Carbon 130–180' },
@@ -58,6 +64,7 @@ function findSail(name) {
 
 export const MPH_TO_KT = 0.86897624;
 export const KT_TO_MPH = 1.15077945;
+export const MPH_TO_KPH = 1.609344;
 
 const COMPASS_16 = [
   'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
@@ -69,14 +76,23 @@ export function mphToKt(mph) {
   return Number(mph) * MPH_TO_KT;
 }
 
+export function mphToKph(mph) {
+  if (mph === null || mph === undefined || Number.isNaN(Number(mph))) return null;
+  return Number(mph) * MPH_TO_KPH;
+}
+
 export function formatSpeed(mph, unit = 'mph', decimals = 0) {
   if (mph === null || mph === undefined || Number.isNaN(Number(mph))) return '—';
-  const val = unit === 'kt' ? mphToKt(mph) : Number(mph);
+  let val = Number(mph);
+  if (unit === 'kt') val = mphToKt(mph);
+  else if (unit === 'kph') val = mphToKph(mph);
   return decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
 }
 
 export function formatUnitLabel(unit = 'mph') {
-  return unit === 'kt' ? 'kt' : 'mph';
+  if (unit === 'kt') return 'kt';
+  if (unit === 'kph') return 'kph';
+  return 'mph';
 }
 
 export function degToCardinal(deg) {
@@ -112,7 +128,7 @@ export function computeEffectiveWindMph(windMph, gustMph = null) {
 }
 
 /**
- * Wind tier & color class anchored to the 8 mph foiling baseline.
+ * Wind tier & color class anchored to the 8 mph wingfoiling baseline.
  */
 export function classifyWindTier(windMph, gustMph = null) {
   const eff = computeEffectiveWindMph(windMph, gustMph);
@@ -149,7 +165,7 @@ export function classifyWindTier(windMph, gustMph = null) {
   if (eff < 11.5) {
     return {
       tier: 'baseline',
-      label: 'Foilable Now (8+ mph)',
+      label: 'Wingable Now (8+ mph)',
       shortLabel: 'Foilable',
       foilable: true,
       colorVar: 'var(--wind-baseline)',
@@ -158,7 +174,7 @@ export function classifyWindTier(windMph, gustMph = null) {
   if (eff < 16) {
     return {
       tier: 'prime',
-      label: 'Prime Powered Foiling',
+      label: 'Prime Wing & Windsurf',
       shortLabel: 'Prime',
       foilable: true,
       colorVar: 'var(--wind-prime)',
@@ -183,9 +199,10 @@ export function classifyWindTier(windMph, gustMph = null) {
 }
 
 /**
- * Exact Quiver Sail, Rigging & Board Recommender calibrated for:
- * - Thomas's personal windsurfing quiver (3.2 Northwave -> 12.0 Warp Formula)
- * - 185 lb rider, 8 mph foiling baseline, prefers slightly larger / powered-up sails
+ * Exact Quiver Wing & Windsurf Recommender calibrated for:
+ * - Thomas's wingfoil quiver: 5m, 6m, 8m wings
+ * - Thomas's windsurfing quiver: 3.2 Northwave -> 12.0 Warp Formula + 10 boards
+ * - 185 lb rider, 8 mph wingfoiling baseline, prefers slightly larger / powered-up gear
  */
 export function recommendGear(windMph, gustMph = null) {
   const eff = computeEffectiveWindMph(windMph, gustMph);
@@ -197,12 +214,11 @@ export function recommendGear(windMph, gustMph = null) {
     return {
       foilable: false,
       effectiveMph: null,
-      windfoilSail: '—',
-      windfoilSpec: '',
-      windsurfFin: '—',
+      wingSize: '—',
+      wingSpec: '',
+      windsurfSail: '—',
       windsurfSpec: '',
       boardPick: '—',
-      wingSize: '—',
       riggingNote: 'Waiting for live on-lake sensor data.',
       gustSpreadMph: 0,
     };
@@ -213,104 +229,89 @@ export function recommendGear(windMph, gustMph = null) {
     const finSail = findSail('12.0 Warp Formula');
     rec = {
       foilable: false,
-      windfoilSail: 'Wait (< 8 mph)',
-      windfoilSpec: 'Watch for 8+ mph fill-in',
-      windsurfFin: 'Windsurfer LT',
-      windsurfSpec: 'Or Formula + 12.0 Warp in gusts',
-      boardPick: 'Windsurfer LT / Formula',
       wingSize: 'Wait (< 8 mph)',
-      riggingNote: `Below your 8 mph foiling baseline. Longboard cruise on the Windsurfer LT, or wait for gusts. (${formatSailSpec(finSail)})`,
+      wingSpec: '8m Wing ready at 8+ mph',
+      windsurfSail: 'Windsurfer LT',
+      windsurfSpec: `Longboard cruise · or 12.0 Warp in gusts (${formatSailSpec(finSail)})`,
+      boardPick: 'Windsurfer LT / Formula',
+      riggingNote: 'Below your 8 mph winging baseline. Longboard cruise on the Windsurfer LT, or wait for 8+ mph gusts to pump the 8m Wing.',
     };
-  } else if (eff < 10.0) {
-    const foilSail = findSail('8.0 Maui');
+  } else if (eff < 10.5) {
     const finSail = findSail('12.0 Warp Formula');
     rec = {
       foilable: true,
-      windfoilSail: foilSail.name,
-      windfoilSpec: `${formatSailSpec(foilSail)} · alt: 7.0 Sailworks`,
-      windsurfFin: '12.0 Warp / 9.0 Retro',
-      windsurfSpec: `Formula · ${formatSailSpec(finSail)}`,
-      boardPick: 'Formula / JP Xcite 145L',
-      wingSize: '7.0 – 8.0 m²',
-      riggingNote: 'Light-wind 8 mph baseline: rig the 8.0 Maui on foil for powered early lift at 185 lbs, or Formula + 12.0 Warp / 9.0 Retro on fin.',
+      wingSize: '8m Wing',
+      wingSpec: '8–12 mph · light-wind lift',
+      windsurfSail: '12.0 Warp / 9.0 Retro',
+      windsurfSpec: `${formatSailSpec(finSail)} · alt: 9.0 Retro (Luff 515)`,
+      boardPick: 'Formula Board / Windsurfer LT',
+      riggingNote: 'Light-wind 8 mph baseline: pump up onto foil with the 8m Wing, or break out the Formula + 12.0 Warp / 9.0 Retro for windsurfing.',
     };
   } else if (eff < 13.0) {
-    const foilSail = findSail('7.0 Sailworks');
     const finSail = findSail('8.5 Sailworks Retro');
     rec = {
       foilable: true,
-      windfoilSail: foilSail.name,
-      windfoilSpec: `${formatSailSpec(foilSail)} · alt: 8.0 Maui`,
-      windsurfFin: finSail.name,
-      windsurfSpec: `${formatSailSpec(finSail)} · alt: 8.5 Goya Mark`,
+      wingSize: '8m Wing',
+      wingSpec: 'Powered light-wind · alt: 6m in puffs',
+      windsurfSail: finSail.name,
+      windsurfSpec: `${formatSailSpec(finSail)} · alt: 9.0 Retro / 8.5 Goya`,
       boardPick: 'JP Xcite 145L / Vfree 150L',
-      wingSize: '6.0 – 6.8 m²',
-      riggingNote: 'Powered foiling on the 7.0 Sailworks (460 SDM, Chinook 160–226). For fin planing, rig 8.5 Retro or 9.0 Retro on JP 145L / Formula.',
+      riggingNote: 'Powered 8m Wing session (or 6m if puffs stay steady), or planing windsurf on the 8.5 Retro / 9.0 Retro with JP 145L or Formula.',
     };
-  } else if (eff < 16.0) {
-    const foilSail = findSail('6.3 Goya');
+  } else if (eff < 16.5) {
     const finSail = findSail('8.0 Maui');
     rec = {
       foilable: true,
-      windfoilSail: foilSail.name,
-      windfoilSpec: `${formatSailSpec(foilSail)} · alt: 7.0 Sailworks`,
-      windsurfFin: finSail.name,
+      wingSize: '6m Wing',
+      wingSpec: '12–18 mph · powered sweet spot',
+      windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 8.5 Goya Mark`,
       boardPick: 'JP Xcite 145L / Shark 130L',
-      wingSize: '5.5 – 6.0 m²',
-      riggingNote: 'Sweet-spot powered Lake WA session: 6.3 Goya (430 RDM, skinny boom) on foil, or powered fin blasting with the 8.0 Maui on JP 145L / Shark 130L.',
+      riggingNote: 'Sweet-spot Lake WA conditions: 6m Wing powered up on foil, or blasting windsurf with the 8.0 Maui (460 SDM) on JP 145L / Shark 130L.',
     };
-  } else if (eff < 19.5) {
-    const foilSail = findSail('5.9 Ezzy');
+  } else if (eff < 20.0) {
     const finSail = findSail('7.0 Sailworks');
     rec = {
       foilable: true,
-      windfoilSail: foilSail.name,
-      windfoilSpec: `${formatSailSpec(foilSail)} · alt: 5.6 Syncro`,
-      windsurfFin: finSail.name,
+      wingSize: '6m Wing',
+      wingSpec: 'Lit powered · alt: 5m in gusts',
+      windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 6.3 Goya`,
       boardPick: 'Shark 130L / Bee 125L',
-      wingSize: '4.8 – 5.5 m²',
-      riggingNote: 'Lit powered session: 5.9 Ezzy or 5.6 Syncro on foil (430 RDM), or 7.0 Sailworks on Shark 130L / Bee 125L.',
+      riggingNote: 'Lit Lake WA session: 6m Wing powered or drop to the 5m Wing in big gusts; windsurf with the 7.0 Sailworks on Shark 130L / Bee 125L.',
     };
-  } else if (eff < 23.5) {
-    const foilSail = findSail('5.0 Sailworks Retro');
+  } else if (eff < 24.0) {
     const finSail = findSail('6.3 Goya');
     rec = {
       foilable: true,
-      windfoilSail: foilSail.name,
-      windfoilSpec: `${formatSailSpec(foilSail)} · alt: 5.2 Aerotech`,
-      windsurfFin: finSail.name,
+      wingSize: '5m Wing',
+      wingSpec: '18+ mph · high-power chop',
+      windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 5.9 Ezzy`,
       boardPick: 'Dragonfly 115L / Bee 125L',
-      wingSize: '4.2 – 4.8 m²',
-      riggingNote: 'High-power Lake WA chop: 5.0 Retro / 5.2 Aerotech on foil, or 6.3 Goya / 5.9 Ezzy on the Dragonfly 115L.',
+      riggingNote: 'High-power Lake WA chop: 5m Wing in its sweet spot, or 6.3 Goya / 5.9 Ezzy (430 RDM) on the Dragonfly 115L.',
     };
   } else if (eff < 28.0) {
-    const foilSail = findSail('4.7 Neil Pryde');
     const finSail = findSail('5.6 Sailworks Syncro');
     rec = {
       foilable: true,
-      windfoilSail: foilSail.name,
-      windfoilSpec: `${formatSailSpec(foilSail)} · alt: 4.7 Northwave`,
-      windsurfFin: finSail.name,
+      wingSize: '5m Wing',
+      wingSpec: 'Fully lit · watch gusts',
+      windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 5.2 Aerotech`,
       boardPick: 'Starboard Kode 98L / Dragonfly 115L',
-      wingSize: '3.8 – 4.2 m²',
-      riggingNote: 'Strong gusty bump & jump: 4.7 Neil Pryde / Northwave on foil, or 5.6 Syncro / 5.2 Aerotech on the Starboard Kode 98L.',
+      riggingNote: 'Strong gusty bump & jump: 5m Wing fully lit, or 5.6 Syncro / 5.2 Aerotech on the Starboard Kode 98L.',
     };
   } else {
-    const foilSail = findSail('4.2 Vfree');
     const finSail = findSail('4.7 Neil Pryde');
     rec = {
       foilable: true,
-      windfoilSail: foilSail.name,
-      windfoilSpec: `${formatSailSpec(foilSail)} · alt: 3.7 Northwave`,
-      windsurfFin: finSail.name,
+      wingSize: '5m Wing (Top End)',
+      wingSpec: 'Overpowered on 5m · steep fetch chop',
+      windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 4.2 Vfree`,
       boardPick: 'Starboard Kode 98L',
-      wingSize: '3.5 – 3.8 m²',
-      riggingNote: 'Nuking Lake WA storm wind & steep fetch chop: 4.2 Vfree / 3.7 Northwave on foil, or 4.7 / 4.2 on Starboard Kode 98L.',
+      riggingNote: 'Nuking Lake WA storm wind: top end of the 5m Wing, or 4.7 Neil Pryde / 4.2 Vfree on Starboard Kode 98L.',
     };
   }
 
@@ -387,6 +388,8 @@ export function recommendWetsuit(waterTempF) {
 /**
  * Choose the best primary live wind reading for Lake Washington from available stations.
  * Prioritizes on-water / shoreline sensors: Buoy -> Sail Sand Point -> SR-520/I-90 Bridge -> KRNT.
+ * If the primary sensor omits gusts (common on buoy 15-min means or light METARs), falls back
+ * to the highest-priority nearby live sensor that reports gusts and records gustSource.
  */
 export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStations = [] }) {
   const candidates = [];
@@ -410,7 +413,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
     candidates.push({
       priority: 2,
       name: 'Sail Sand Point',
-      shortName: 'Sail Sand Point',
+      shortName: 'SSP',
       windMph: ssp.windMph,
       gustMph: ssp.gustMph ?? null,
       dirDeg: ssp.dirDeg ?? null,
@@ -426,7 +429,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
     candidates.push({
       priority: 3,
       name: bridge.name,
-      shortName: 'Bridge Sensor',
+      shortName: /520/i.test(bridge.name) ? 'SR-520' : /90/i.test(bridge.name) ? 'I-90' : 'Bridge',
       windMph: bridge.windMph,
       gustMph: bridge.gustMph ?? null,
       dirDeg: bridge.dirDeg ?? null,
@@ -455,11 +458,36 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
   }
 
   candidates.sort((a, b) => a.priority - b.priority);
-  return candidates[0] || null;
+  const primary = candidates[0] || null;
+  if (!primary) return null;
+
+  // Fill in gusts from nearest nearby live sensor if primary sensor omits gust data
+  if (primary.gustMph == null) {
+    const gustPool = [
+      ...candidates.slice(1).map((c) => ({ gustMph: c.gustMph, label: c.shortName })),
+      ...wsdotStations.map((s) => ({
+        gustMph: s.gustMph,
+        label: /520/i.test(s.name) ? 'SR-520' : /90/i.test(s.name) ? 'I-90' : 'WSDOT',
+      })),
+      ...areaStations.map((s) => ({
+        gustMph: s.gustMph,
+        label: s.id === 'NOAA-9447130' ? 'Elliott Bay' : s.id,
+      })),
+    ];
+    const donor =
+      gustPool.find((g) => g.gustMph != null && g.gustMph >= primary.windMph) ||
+      gustPool.find((g) => g.gustMph != null);
+    if (donor) {
+      primary.gustMph = donor.gustMph;
+      primary.gustSource = donor.label;
+    }
+  }
+
+  return primary;
 }
 
 /**
- * Scan multi-model forecast consensus for upcoming foilable windows (>= 8 mph baseline).
+ * Scan multi-model forecast consensus for upcoming wingable/foilable windows (>= 8 mph baseline).
  */
 export function findFoilingWindows(models = [], maxHoursAhead = 48) {
   if (!models.length) return [];

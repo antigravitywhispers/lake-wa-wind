@@ -2,28 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mphToKt,
+  mphToKph,
   formatSpeed,
+  formatUnitLabel,
   degToCardinal,
   classifyWindTier,
   recommendGear,
   recommendLaunch,
   recommendWetsuit,
+  selectPrimaryReading,
   findFoilingWindows,
+  QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_BOARDS,
 } from '../public/js/wind-engine.js';
 import { buildDemoBundle } from '../public/js/demo-data.js';
+import { extractSspEmbeds } from '../functions/api/ssp.js';
 
-test('unit conversions and compass formatting', () => {
+test('unit conversions (mph, kph, kt) and compass formatting', () => {
   assert.equal(Math.round(mphToKt(10) * 10) / 10, 8.7);
+  assert.equal(Math.round(mphToKph(10) * 10) / 10, 16.1);
   assert.equal(formatSpeed(15, 'mph'), '15');
   assert.equal(formatSpeed(15, 'kt'), '13');
+  assert.equal(formatSpeed(15, 'kph'), '24');
+  assert.equal(formatUnitLabel('mph'), 'mph');
+  assert.equal(formatUnitLabel('kph'), 'kph');
+  assert.equal(formatUnitLabel('kt'), 'kt');
   assert.equal(degToCardinal(180), 'S');
   assert.equal(degToCardinal(202), 'SSW');
   assert.equal(degToCardinal(355), 'N');
 });
 
-test('8 mph foiling baseline classification', () => {
+test('8 mph wingfoiling baseline classification', () => {
   assert.equal(classifyWindTier(6, 7).foilable, false);
   assert.equal(classifyWindTier(6, 7).tier, 'calm');
   assert.equal(classifyWindTier(8.2, 10).foilable, true);
@@ -33,37 +43,65 @@ test('8 mph foiling baseline classification', () => {
   assert.equal(classifyWindTier(25, 31).tier, 'storm');
 });
 
-test('exact quiver recommendations include rigging specs and board picks', () => {
+test('personal wingfoil (5m, 6m, 8m) and windsurf quiver recommendations (no windfoil)', () => {
+  assert.deepEqual(QUIVER_WINGS.map((w) => w.size), [5, 6, 8]);
   assert.equal(QUIVER_SAILS.length, 16);
   assert.equal(QUIVER_BOARDS.length, 10);
 
   const light = recommendGear(5, 6);
   assert.equal(light.foilable, false);
-  assert.match(light.windsurfFin, /Windsurfer LT/);
+  assert.equal('windfoilSail' in light, false);
+  assert.match(light.windsurfSail, /Windsurfer LT/);
+  assert.match(light.wingSize, /Wait/);
 
   const baseline = recommendGear(8.5, 10.5);
   assert.equal(baseline.foilable, true);
-  assert.equal(baseline.windfoilSail, '8.0 Maui');
-  assert.match(baseline.windfoilSpec, /Luff 487/);
-  assert.match(baseline.windfoilSpec, /460 SDM/);
+  assert.equal(baseline.wingSize, '8m Wing');
+  assert.match(baseline.windsurfSail, /12\.0 Warp/);
 
   const steady = recommendGear(11, 14);
-  assert.equal(steady.windfoilSail, '7.0 Sailworks');
-  assert.equal(steady.windsurfFin, '8.5 Sailworks Retro');
+  assert.equal(steady.wingSize, '8m Wing');
+  assert.equal(steady.windsurfSail, '8.5 Sailworks Retro');
   assert.match(steady.windsurfSpec, /Luff 511/);
 
   const prime = recommendGear(14, 17);
-  assert.equal(prime.windfoilSail, '6.3 Goya');
-  assert.equal(prime.windsurfFin, '8.0 Maui');
-  assert.match(prime.windfoilSpec, /Luff 457/);
+  assert.equal(prime.wingSize, '6m Wing');
+  assert.equal(prime.windsurfSail, '8.0 Maui');
+  assert.match(prime.windsurfSpec, /Luff 487/);
 
   const strong = recommendGear(21, 25);
-  assert.equal(strong.windfoilSail, '5.0 Sailworks Retro');
+  assert.equal(strong.wingSize, '5m Wing');
+  assert.equal(strong.windsurfSail, '6.3 Goya');
   assert.match(strong.boardPick, /Dragonfly 115L/);
 
   const nuking = recommendGear(25, 30);
-  assert.equal(nuking.windfoilSail, '4.7 Neil Pryde');
+  assert.equal(nuking.wingSize, '5m Wing');
+  assert.equal(nuking.windsurfSail, '5.6 Sailworks Syncro');
   assert.match(nuking.boardPick, /Starboard Kode 98L/);
+});
+
+test('selectPrimaryReading falls back to nearby live sensor gusts when primary omits gusts', () => {
+  const reading = selectPrimaryReading({
+    buoy: {
+      ok: true,
+      latest: { windMph: 11.2, gustMph: null, dirDeg: 185, dirCardinal: 'S', airTempF: 48, time: '2026-12-15T11:00:00Z' },
+      waterTempF: 47.5,
+    },
+    ssp: {
+      ok: true,
+      windMph: 9.8,
+      gustMph: 16.4,
+      dirDeg: 190,
+      dirCardinal: 'S',
+      airTempF: 47,
+      fetchedAt: '2026-12-15T11:00:00Z',
+    },
+    wsdotStations: [],
+    areaStations: [],
+  });
+  assert.equal(reading.windMph, 11.2);
+  assert.equal(reading.gustMph, 16.4);
+  assert.equal(reading.gustSource, 'SSP');
 });
 
 test('Lake Washington launch advisor distinguishes Southerly vs Northerly fetch', () => {
@@ -77,9 +115,21 @@ test('Lake Washington launch advisor distinguishes Southerly vs Northerly fetch'
   assert.match(recommendWetsuit(66), /3\/2/);
 });
 
-test('multi-model foiling window detection finds upcoming >= 8 mph windows', () => {
+test('multi-model foiling window detection finds upcoming >= 8 mph windows with peakTime', () => {
   const demo = buildDemoBundle('southerly');
   const windows = findFoilingWindows(demo.forecast.models, 48);
   assert.ok(windows.length > 0);
   assert.ok(windows[0].peakWindMph >= 8);
+  assert.ok(Boolean(windows[0].peakTime));
+});
+
+test('SSP extractor separates WeatherFlow forecast embed from Nest/YouTube/image webcam', () => {
+  const html = `
+    <iframe src="https://widgets.weatherflow.com/forecast/12345"></iframe>
+    <a href="https://video.nest.com/live/AbCdEf1234">WEBCAM LIVE FEED</a>
+  `;
+  const res = extractSspEmbeds(html);
+  assert.equal(res.forecastEmbed?.url, 'https://widgets.weatherflow.com/forecast/12345');
+  assert.equal(res.webcam?.type, 'iframe');
+  assert.equal(res.webcam?.url, 'https://video.nest.com/embedded/live/AbCdEf1234?autoplay=0');
 });

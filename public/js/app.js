@@ -9,6 +9,7 @@ import {
   recommendWetsuit,
   selectPrimaryReading,
   findFoilingWindows,
+  QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_BOARDS,
 } from './wind-engine.js';
@@ -39,9 +40,12 @@ const ORIGINAL_LINKS = [
   { label: 'NOAA / NWS Renton (KRNT)', sub: 'South Lake WA METAR', url: 'https://www.weather.gov/wrh/timeseries?site=KRNT' },
 ];
 
+const VALID_UNITS = new Set(['mph', 'kph', 'kt']);
+const savedUnit = localStorage.getItem('lww_unit');
+
 const state = {
   tab: 'now',
-  unit: localStorage.getItem('lww_unit') || 'mph',
+  unit: VALID_UNITS.has(savedUnit) ? savedUnit : 'mph',
   theme: localStorage.getItem('lww_theme') || 'light',
   spot: 'central',
   selectedHourIdx: 0,
@@ -225,12 +229,13 @@ function buildCameraList() {
   const sspCam = {
     id: 'sail-sand-point',
     title: 'Sail Sand Point Live Cam',
-    imageUrl: sspCamInfo.type === 'image' ? sspCamInfo.url : null,
+    imageUrl: sspCamInfo.type === 'image' ? (sspCamInfo.proxyUrl || sspCamInfo.url) : null,
+    fallbackImageUrl: sspCamInfo.type === 'image' ? sspCamInfo.url : null,
     iframeUrl: sspCamInfo.type === 'iframe' ? sspCamInfo.url : null,
     videoUrl: sspCamInfo.type === 'video' ? sspCamInfo.url : null,
     compassDirection: 'E',
     source: 'Sail Sand Point',
-    mapUrl: sspCamInfo.url || 'https://www.sailsandpoint.org/current-conditions/',
+    mapUrl: sspCamInfo.pageUrl || sspCamInfo.url || 'https://www.sailsandpoint.org/current-conditions/',
     type: sspCamInfo.type,
   };
 
@@ -268,15 +273,22 @@ function renderHeroAndStations() {
   const gear = recommendGear(primary.windMph, primary.gustMph);
   const launch = recommendLaunch(primary.dirDeg);
   const wetsuit = recommendWetsuit(primary.waterTempF);
+  const unitLbl = formatUnitLabel(state.unit);
 
   $('heroVerdict').className = `verdict-badge ${tier.tier}`;
   $('heroVerdict').textContent = tier.label;
   $('heroSource').textContent = `${primary.name} · ${formatLocalTime(primary.timestamp)}`;
   $('heroSpeed').textContent = formatSpeed(primary.windMph, state.unit, 1);
-  $('heroUnit').textContent = formatUnitLabel(state.unit);
-  $('heroGust').innerHTML = primary.gustMph != null
-    ? `Gusts <strong>${formatSpeed(primary.gustMph, state.unit, 1)} ${formatUnitLabel(state.unit)}</strong>`
-    : 'Gusts <strong>—</strong>';
+  $('heroUnit').textContent = unitLbl;
+
+  if (primary.gustMph != null) {
+    const srcTag = primary.gustSource
+      ? ` <span class="gust-src">(${escapeHtml(primary.gustSource)})</span>`
+      : '';
+    $('heroGust').innerHTML = `Gusts <strong>${formatSpeed(primary.gustMph, state.unit, 1)} ${unitLbl}</strong>${srcTag}`;
+  } else {
+    $('heroGust').innerHTML = 'Gusts <strong>Steady</strong>';
+  }
 
   $('heroCardinal').textContent = primary.dirCardinal || degToCardinal(primary.dirDeg);
   $('heroDeg').textContent = primary.dirDeg != null ? `${Math.round(primary.dirDeg)}°` : '—°';
@@ -286,13 +298,12 @@ function renderHeroAndStations() {
   $('heroWaterTemp').textContent = primary.waterTempF != null ? `${Math.round(primary.waterTempF)}°F` : '—';
   $('heroWetsuit').innerHTML = wetsuit
     ? `Wetsuit: <strong>${escapeHtml(wetsuit)}</strong>`
-    : 'Baseline: <strong>8 mph foil</strong>';
+    : 'Baseline: <strong>8 mph wing</strong>';
 
-  $('gearWindfoil').textContent = gear.windfoilSail;
-  $('gearWindfoilSpec').textContent = gear.windfoilSpec || '185 lb · powered';
-  $('gearFin').textContent = gear.windsurfFin;
-  $('gearFinSpec').textContent = gear.windsurfSpec || 'Planing reference';
   $('gearWing').textContent = gear.wingSize;
+  $('gearWingSpec').textContent = gear.wingSpec || '5m / 6m / 8m quiver';
+  $('gearWindsurf').textContent = gear.windsurfSail;
+  $('gearWindsurfSpec').textContent = gear.windsurfSpec || '185 lb · powered';
   $('gearBoardPick').textContent = `Board: ${gear.boardPick}`;
   $('gearNote').textContent = gear.riggingNote;
 
@@ -374,8 +385,6 @@ function renderHeroAndStations() {
 
   combined.sort((a, b) => (b.lat || 0) - (a.lat || 0));
 
-  const unitLbl = formatUnitLabel(state.unit);
-
   // Interactive Lake Washington Live Wind Map
   const mapSelectedBar = $('mapSelectedBar');
   const renderMapAndBar = () => {
@@ -407,7 +416,7 @@ function renderHeroAndStations() {
           </span>
         </div>
         <div class="mono" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span>Foil <strong>${escapeHtml(selGear.windfoilSail)}</strong></span>
+          <span>Wing <strong>${escapeHtml(selGear.wingSize)}</strong> · Sail <strong>${escapeHtml(selGear.windsurfSail)}</strong></span>
           <a href="${escapeHtml(selSt.url)}" target="_blank" rel="noopener noreferrer">Source ↗</a>
         </div>
       `;
@@ -464,7 +473,7 @@ function renderCamCard(cam, idx) {
 
   let mediaInner = '';
   if (cam.iframeUrl) {
-    mediaInner = `<iframe src="${escapeHtml(cam.iframeUrl)}" title="${escapeHtml(cam.title)}" loading="lazy" allowfullscreen></iframe>`;
+    mediaInner = `<iframe src="${escapeHtml(cam.iframeUrl)}" title="${escapeHtml(cam.title)}" loading="lazy" allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>`;
   } else if (cam.videoUrl) {
     mediaInner = `<video src="${escapeHtml(cam.videoUrl)}" controls muted playsinline style="width:100%;height:100%;object-fit:cover;"></video>`;
   } else if (cam.imageUrl) {
@@ -621,7 +630,7 @@ function renderForecast() {
                 </div>
                 <div class="window-detail">
                   Peak ${formatSpeed(w.peakWindMph, state.unit, 0)}–${formatSpeed(w.peakGustMph, state.unit, 0)} ${unitLbl} ${degToCardinal(w.dominantDirDeg)}
-                  · Sail <strong class="mono">${escapeHtml(gear.windfoilSail)}</strong> · Wing <strong class="mono">${escapeHtml(gear.wingSize)}</strong>
+                  · <strong class="mono">${escapeHtml(gear.wingSize)}</strong> · Sail <strong class="mono">${escapeHtml(gear.windsurfSail)}</strong>
                 </div>
               </div>
               <span class="verdict-badge ${tier.tier}">${tier.shortLabel}</span>
@@ -629,7 +638,7 @@ function renderForecast() {
           `;
         })
         .join('')
-    : '<div class="empty-state">No 8+ mph foiling windows detected in the next 48 hours across models.</div>';
+    : '<div class="empty-state">No 8+ mph wing/windsurf windows detected in the next 48 hours across models.</div>';
 
   $('foilingWindows').querySelectorAll('[data-window-jump]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -672,7 +681,7 @@ function renderForecast() {
       </span>
     </div>
     <div class="mono">
-      Sail <strong>${escapeHtml(selGear.windfoilSail)}</strong> · Wing <strong>${escapeHtml(selGear.wingSize)}</strong>
+      <strong>${escapeHtml(selGear.wingSize)}</strong> · Sail <strong>${escapeHtml(selGear.windsurfSail)}</strong>
     </div>
   `;
 
@@ -828,11 +837,10 @@ function renderCalculator() {
   $('calcGustVal').textContent = `+${formatSpeed(gustSpread, state.unit, 0)} ${unitLbl} (${formatSpeed(gustMph, state.unit, 0)} ${unitLbl} gusts)`;
 
   const rec = recommendGear(windMph, gustMph);
-  $('calcWindfoil').textContent = rec.windfoilSail;
-  $('calcWindfoilSpec').textContent = rec.windfoilSpec || 'Powered foil';
-  $('calcFin').textContent = rec.windsurfFin;
-  $('calcFinSpec').textContent = rec.windsurfSpec || 'Planing fin';
   $('calcWing').textContent = rec.wingSize;
+  $('calcWingSpec').textContent = rec.wingSpec || '5m / 6m / 8m quiver';
+  $('calcWindsurf').textContent = rec.windsurfSail;
+  $('calcWindsurfSpec').textContent = rec.windsurfSpec || 'Sail & rigging specs';
   $('calcBoardPick').textContent = `Board: ${rec.boardPick}`;
   $('calcNote').textContent = rec.riggingNote;
 }
@@ -840,6 +848,10 @@ function renderCalculator() {
 function renderQuiverTable() {
   const wrap = $('quiverTableWrap');
   if (!wrap) return;
+  const wingsList = QUIVER_WINGS.map(
+    (w) => `<strong>${escapeHtml(w.name)}</strong> (${escapeHtml(w.windRangeMph)} · ${escapeHtml(w.role)})`
+  ).join(' · ');
+
   const sailRows = QUIVER_SAILS.map(
     (s) => `
       <tr>
@@ -856,10 +868,13 @@ function renderQuiverTable() {
   ).join(' · ');
 
   wrap.innerHTML = `
+    <div style="padding:10px 12px;font-size:0.78rem;color:var(--ink-secondary);border-bottom:1px solid var(--border);line-height:1.5;">
+      <strong>Wingfoil Quiver:</strong> ${wingsList}
+    </div>
     <table class="model-table">
       <thead>
         <tr>
-          <th>Sail</th>
+          <th>Windsurf Sail</th>
           <th>Luff</th>
           <th>Mast</th>
           <th>Boom</th>
@@ -869,7 +884,7 @@ function renderQuiverTable() {
       <tbody>${sailRows}</tbody>
     </table>
     <div style="padding:10px 12px;font-size:0.75rem;color:var(--ink-secondary);border-top:1px solid var(--border);line-height:1.5;">
-      <strong>Boards:</strong> ${boardsList}
+      <strong>Windsurf Boards:</strong> ${boardsList}
     </div>
   `;
 }
@@ -898,11 +913,16 @@ function setTab(tabName) {
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
-function setUnit(unit) {
-  state.unit = unit === 'kt' ? 'kt' : 'mph';
-  localStorage.setItem('lww_unit', state.unit);
+function syncUnitButtons() {
   $('unitMphBtn').classList.toggle('active', state.unit === 'mph');
+  $('unitKphBtn').classList.toggle('active', state.unit === 'kph');
   $('unitKtBtn').classList.toggle('active', state.unit === 'kt');
+}
+
+function setUnit(unit) {
+  state.unit = VALID_UNITS.has(unit) ? unit : 'mph';
+  localStorage.setItem('lww_unit', state.unit);
+  syncUnitButtons();
   renderAll();
 }
 
@@ -1012,8 +1032,7 @@ function wireEvents() {
 
 (function init() {
   applyTheme(state.theme);
-  $('unitMphBtn').classList.toggle('active', state.unit === 'mph');
-  $('unitKtBtn').classList.toggle('active', state.unit === 'kt');
+  syncUnitButtons();
   $('heroUnit').textContent = formatUnitLabel(state.unit);
   wireEvents();
   configureCamTimer();

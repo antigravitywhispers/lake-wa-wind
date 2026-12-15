@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from './_lib.js';
+import { extractSspEmbeds, SSP_URL } from './ssp.js';
 
 const KIRKLAND_DIRECT_JPG = 'https://marinacam.kirklandwa.gov/jpg/image.jpg';
 const KIRKLAND_PAGE_URL =
@@ -44,6 +45,30 @@ async function discoverKirklandImageUrl() {
   return null;
 }
 
+async function discoverSspImageUrl() {
+  try {
+    const res = await fetchWithTimeout(SSP_URL, {}, 7500);
+    if (!res.ok) return null;
+    const html = await res.text();
+    const found = extractSspEmbeds(html);
+    if (found.webcam?.type === 'image' && found.webcam.url) {
+      return found.webcam.url;
+    }
+    if (!found.hasDirectEmbed && found.followSspPageUrl) {
+      const subRes = await fetchWithTimeout(found.followSspPageUrl, {}, 6500);
+      if (subRes.ok) {
+        const subFound = extractSspEmbeds(await subRes.text());
+        if (subFound.webcam?.type === 'image' && subFound.webcam.url) {
+          return subFound.webcam.url;
+        }
+      }
+    }
+  } catch {
+    // Ignore scrape error
+  }
+  return null;
+}
+
 export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   const id = (url.searchParams.get('id') || '').toLowerCase();
@@ -52,7 +77,6 @@ export async function onRequestGet(context) {
   if (id === 'kirkland') {
     let img = await fetchImage(KIRKLAND_DIRECT_JPG, 'https://www.kirklandwa.gov/');
     if (!img) {
-      // Try Axis standard snapshot path & discovered page image URL
       const discovered = await discoverKirklandImageUrl();
       if (discovered && discovered !== KIRKLAND_DIRECT_JPG) {
         img = await fetchImage(discovered, 'https://www.kirklandwa.gov/');
@@ -63,6 +87,25 @@ export async function onRequestGet(context) {
     }
     if (!img) {
       return new Response('Kirkland Marina camera temporarily unavailable', {
+        status: 502,
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    return new Response(img.buf, {
+      status: 200,
+      headers: {
+        'Content-Type': img.contentType,
+        'Cache-Control': 'public, max-age=30, s-maxage=30',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+  }
+
+  if (id === 'ssp') {
+    const discovered = await discoverSspImageUrl();
+    const img = discovered ? await fetchImage(discovered, 'https://www.sailsandpoint.org/') : null;
+    if (!img) {
+      return new Response('Sail Sand Point camera image unavailable', {
         status: 502,
         headers: { 'Cache-Control': 'no-store' },
       });

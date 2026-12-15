@@ -46,6 +46,7 @@
       <div class="header-controls">
         <div class="unit-toggle" role="group" aria-label="Wind speed units">
           <button type="button" id="unitMphBtn" class="active" data-unit="mph">mph</button>
+          <button type="button" id="unitKphBtn" data-unit="kph">kph</button>
           <button type="button" id="unitKtBtn" data-unit="kt">kt</button>
         </div>
         <button type="button" id="refreshBtn" class="icon-btn" aria-label="Refresh live conditions" title="Refresh all feeds">
@@ -107,24 +108,20 @@
           <div class="hero-meta-strip">
             <span class="meta-pill">Air <strong id="heroAirTemp" class="mono">—</strong></span>
             <span class="meta-pill">Lake <strong id="heroWaterTemp" class="mono">—</strong></span>
-            <span class="meta-pill" id="heroWetsuit">Baseline: <strong>8 mph foil</strong></span>
+            <span class="meta-pill" id="heroWetsuit">Baseline: <strong>8 mph wing</strong></span>
           </div>
 
-          <div class="gear-grid" aria-label="Recommended sail, board, and wing from your quiver">
+          <div class="gear-grid" aria-label="Recommended wing and windsurf sail from your quiver">
             <div class="gear-tile">
-              <div class="gear-label">Windfoil Sail</div>
-              <div id="gearWindfoil" class="gear-size mono">—</div>
-              <div id="gearWindfoilSpec" class="gear-sub">185 lb · powered</div>
-            </div>
-            <div class="gear-tile">
-              <div class="gear-label">Windsurf Fin</div>
-              <div id="gearFin" class="gear-size mono">—</div>
-              <div id="gearFinSpec" class="gear-sub">Board match</div>
-            </div>
-            <div class="gear-tile">
-              <div class="gear-label">Wingfoil Wing</div>
+              <div class="gear-label">Wingfoil (5m / 6m / 8m)</div>
               <div id="gearWing" class="gear-size mono">—</div>
-              <div id="gearBoardPick" class="gear-sub">8 mph baseline</div>
+              <div id="gearWingSpec" class="gear-sub">8 mph baseline · 185 lb</div>
+            </div>
+            <div class="gear-tile">
+              <div class="gear-label">Windsurf</div>
+              <div id="gearWindsurf" class="gear-size mono">—</div>
+              <div id="gearWindsurfSpec" class="gear-sub">Sail &amp; board match</div>
+              <div id="gearBoardPick" class="gear-sub">Board match</div>
             </div>
           </div>
 
@@ -346,18 +343,14 @@
 
           <div class="gear-grid">
             <div class="gear-tile">
-              <div class="gear-label">Windfoil Sail</div>
-              <div id="calcWindfoil" class="gear-size mono">—</div>
-              <div id="calcWindfoilSpec" class="gear-sub">Powered foil</div>
-            </div>
-            <div class="gear-tile">
-              <div class="gear-label">Windsurf Fin</div>
-              <div id="calcFin" class="gear-size mono">—</div>
-              <div id="calcFinSpec" class="gear-sub">Planing fin</div>
-            </div>
-            <div class="gear-tile">
-              <div class="gear-label">Wingfoil Wing</div>
+              <div class="gear-label">Wingfoil (5m / 6m / 8m)</div>
               <div id="calcWing" class="gear-size mono">—</div>
+              <div id="calcWingSpec" class="gear-sub">8 mph baseline · 185 lb</div>
+            </div>
+            <div class="gear-tile">
+              <div class="gear-label">Windsurf</div>
+              <div id="calcWindsurf" class="gear-size mono">—</div>
+              <div id="calcWindsurfSpec" class="gear-sub">Sail &amp; rigging specs</div>
               <div id="calcBoardPick" class="gear-sub">Board match</div>
             </div>
           </div>

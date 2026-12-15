@@ -5,6 +5,7 @@ import {
   windFlowRotationDeg,
   classifyWindTier,
   MPH_TO_KT,
+  MPH_TO_KPH,
 } from './wind-engine.js';
 
 const MODEL_COLORS = {
@@ -42,7 +43,7 @@ function formatHourShort(isoStr) {
 
 /**
  * Render an interactive multi-model SVG wind line chart with horizontal wind-rating bands
- * (Foilable / Prime / Lit / Nuking) and vertical highlights linked to the Foiling Windows list.
+ * (Foilable / Prime / Lit / Nuking), vertical W1/W2 window highlights, and dotted gust curves for all models.
  */
 export function renderMultiModelChart(
   container,
@@ -73,7 +74,7 @@ export function renderMultiModelChart(
       const pt = model.points.find((p) => p.time === t);
       if (!pt) continue;
       if (pt.windMph != null) maxMph = Math.max(maxMph, pt.windMph);
-      if (pt.gustMph != null) maxMph = Math.max(maxMph, pt.gustMph * 0.92);
+      if (pt.gustMph != null) maxMph = Math.max(maxMph, pt.gustMph);
     }
   }
   maxMph = Math.ceil((maxMph + 3) / 5) * 5;
@@ -146,7 +147,12 @@ export function renderMultiModelChart(
   for (let v = 0; v <= maxMph; v += step) yTicks.push(v);
 
   const baselineY = yOf(8);
-  const baselineLabel = unit === 'kt' ? `8 mph (${(8 * MPH_TO_KT).toFixed(1)} kt) baseline` : '8 mph baseline';
+  const baselineLabel =
+    unit === 'kt'
+      ? `8 mph (${(8 * MPH_TO_KT).toFixed(1)} kt) baseline`
+      : unit === 'kph'
+        ? `8 mph (${(8 * MPH_TO_KPH).toFixed(1)} kph) baseline`
+        : '8 mph baseline';
 
   const modelPaths = activeModels.map((model) => {
     const color = MODEL_COLORS[model.key] || '#0c7c92';
@@ -159,22 +165,23 @@ export function renderMultiModelChart(
       }
     }
     if (coords.length < 2) return '';
-    return `<polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${coords.join(' ')}" />`;
+    return `<polyline fill="none" stroke="${color}" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="${coords.join(' ')}" />`;
   });
 
-  const primary = activeModels[0];
-  const primaryMap = new Map(primary.points.map((p) => [p.time, p]));
-  const gustCoords = [];
-  for (let i = 0; i < times.length; i++) {
-    const pt = primaryMap.get(times[i]);
-    if (pt && pt.gustMph != null) {
-      gustCoords.push(`${xOf(i).toFixed(1)},${yOf(pt.gustMph).toFixed(1)}`);
+  // Dotted gust lines for every active forecast model
+  const gustPaths = activeModels.map((model) => {
+    const color = MODEL_COLORS[model.key] || '#0c7c92';
+    const byTime = new Map(model.points.map((p) => [p.time, p]));
+    const coords = [];
+    for (let i = 0; i < times.length; i++) {
+      const pt = byTime.get(times[i]);
+      if (pt && pt.gustMph != null) {
+        coords.push(`${xOf(i).toFixed(1)},${yOf(pt.gustMph).toFixed(1)}`);
+      }
     }
-  }
-  const gustPath =
-    gustCoords.length >= 2
-      ? `<polyline fill="none" stroke="${MODEL_COLORS[primary.key] || '#0c7c92'}" stroke-width="1.3" stroke-dasharray="4 4" opacity="0.55" points="${gustCoords.join(' ')}" />`
-      : '';
+    if (coords.length < 2) return '';
+    return `<polyline fill="none" stroke="${color}" stroke-width="1.35" stroke-dasharray="2 3.5" stroke-linecap="round" opacity="0.62" points="${coords.join(' ')}" />`;
+  });
 
   const selX = xOf(clampedSel);
 
@@ -193,7 +200,7 @@ export function renderMultiModelChart(
   });
 
   container.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-model wind forecast chart with wind rating zones">
+    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-model wind and gust forecast chart with wind rating zones">
       <!-- Rating tier horizontal bands -->
       ${ratingBandsSvg}
       <!-- Window vertical highlights matching Foiling Windows table -->
@@ -209,13 +216,14 @@ export function renderMultiModelChart(
           `;
         })
         .join('')}
-      <!-- 8 mph foiling baseline -->
+      <!-- 8 mph wingfoiling baseline -->
       <line x1="${padL}" y1="${baselineY.toFixed(1)}" x2="${W - padR}" y2="${baselineY.toFixed(1)}" class="chart-baseline-line" />
       <text x="${padL + 6}" y="${(baselineY + 12).toFixed(1)}" text-anchor="start" class="chart-baseline-label">${baselineLabel}</text>
       <!-- Selected hour indicator -->
       <line x1="${selX.toFixed(1)}" y1="${padT}" x2="${selX.toFixed(1)}" y2="${H - padB}" class="chart-cursor-line" />
-      <!-- Model lines -->
-      ${gustPath}
+      <!-- Dotted gust curves for all models -->
+      ${gustPaths.join('')}
+      <!-- Solid sustained wind curves -->
       ${modelPaths.join('')}
       <!-- X axis -->
       ${xTicks.join('')}
@@ -235,8 +243,8 @@ export function renderMultiModelChart(
         )
         .join('')}
       <span class="legend-item">
-        <span class="legend-swatch legend-dashed" style="border-color:${MODEL_COLORS[primary.key] || '#0c7c92'}"></span>
-        <span>${primary.shortName} Gusts</span>
+        <span class="legend-swatch legend-dotted"></span>
+        <span>Gusts (all models)</span>
       </span>
     </div>
   `;
@@ -587,11 +595,11 @@ export function renderStationMap(container, stations = [], unit = 'mph', selecte
       ${markersSvg}
     </svg>
     <div class="map-legend">
-      <span class="map-leg-item"><span class="map-dot" style="background:#64748b"></span>&lt;8</span>
-      <span class="map-leg-item"><span class="map-dot" style="background:#0f9d8a"></span>8–11 Foil</span>
-      <span class="map-leg-item"><span class="map-dot" style="background:#0284c7"></span>12–16 Prime</span>
-      <span class="map-leg-item"><span class="map-dot" style="background:#d97706"></span>16–22 Lit</span>
-      <span class="map-leg-item"><span class="map-dot" style="background:#dc2626"></span>22+ Nuking</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#64748b"></span>&lt;${formatSpeed(8, unit)}</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#0f9d8a"></span>${formatSpeed(8, unit)}–${formatSpeed(11.5, unit)} Foil</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#0284c7"></span>${formatSpeed(11.5, unit)}–${formatSpeed(16, unit)} Prime</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#d97706"></span>${formatSpeed(16, unit)}–${formatSpeed(22, unit)} Lit</span>
+      <span class="map-leg-item"><span class="map-dot" style="background:#dc2626"></span>${formatSpeed(22, unit)}+ Nuking</span>
       <span class="map-leg-hint">Arrow = wind flow · tap marker</span>
     </div>
   `;
