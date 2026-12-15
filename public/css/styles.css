@@ -1136,6 +1136,34 @@ a:hover {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
+.window-card.just-linked {
+  animation: windowPulse 1.4s ease;
+}
+
+@keyframes windowPulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+  35% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+}
+
+.chart-window-chip {
+  cursor: pointer;
+  outline: none;
+}
+
+.chart-window-chip:hover .chart-window-chip-bg,
+.chart-window-chip:focus-visible .chart-window-chip-bg {
+  filter: brightness(1.12);
+  stroke: #ffffff;
+  stroke-width: 1.4;
+}
+
 .window-head {
   display: flex;
   align-items: center;

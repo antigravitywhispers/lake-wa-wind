@@ -51,7 +51,8 @@ export function renderMultiModelChart(
   unit = 'mph',
   selectedIndex = 0,
   onSelectHour = null,
-  windows = []
+  windows = [],
+  onSelectWindow = null
 ) {
   if (!container) return;
   const activeModels = (models || []).filter((m) => m.points && m.points.length > 0);
@@ -115,32 +116,41 @@ export function renderMultiModelChart(
   const chartStartTs = Date.parse(times[0]);
   const chartEndTs = Date.parse(times[hoursCount - 1]);
 
-  // Vertical highlight brackets for Foiling Windows (W1, W2...) so chart ties directly to windows table
-  const windowHighlightsSvg = (windows || [])
-    .map((win, idx) => {
-      const wStartTs = Date.parse(win.start);
-      const wEndTs = Date.parse(win.end);
-      if (Number.isNaN(wStartTs) || Number.isNaN(wEndTs)) return '';
-      if (wEndTs < chartStartTs || wStartTs > chartEndTs) return '';
-      const sIdx = times.indexOf(win.start);
-      const eIdx = times.indexOf(win.end);
-      const i0 = sIdx !== -1 ? sIdx : 0;
-      const i1 = eIdx !== -1 ? eIdx : hoursCount - 1;
-      if (i1 < i0) return '';
-      const x0 = xOf(i0);
-      const x1 = Math.max(x0 + 14, xOf(i1));
-      const winTier = classifyWindTier(win.peakWindMph, win.peakGustMph);
-      const col = TIER_HEX[winTier.tier] || '#0f9d8a';
-      const midX = (x0 + x1) / 2;
-      const isActive = clampedSel >= i0 && clampedSel <= i1;
-      return `
-        <rect x="${x0.toFixed(1)}" y="${padT}" width="${(x1 - x0).toFixed(1)}" height="${plotH}" fill="${col}" opacity="${isActive ? '0.11' : '0.05'}" />
-        <line x1="${x0.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT}" stroke="${col}" stroke-width="${isActive ? '3.5' : '2.5'}" stroke-linecap="round" />
-        <rect x="${(midX - 15).toFixed(1)}" y="${(padT - 19).toFixed(1)}" width="30" height="15" rx="7.5" fill="${col}" opacity="${isActive ? '1' : '0.88'}" />
-        <text x="${midX.toFixed(1)}" y="${(padT - 8.5).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" font-family="var(--font-mono)">W${idx + 1}</text>
-      `;
-    })
-    .join('');
+  // Vertical highlight brackets + clickable W1/W2 chips linked to the windows section below
+  const windowHighlightsList = [];
+  const windowChipsList = [];
+  (windows || []).forEach((win, idx) => {
+    const wStartTs = Date.parse(win.start);
+    const wEndTs = Date.parse(win.end);
+    if (Number.isNaN(wStartTs) || Number.isNaN(wEndTs)) return;
+    if (wEndTs < chartStartTs || wStartTs > chartEndTs) return;
+    const sIdx = times.indexOf(win.start);
+    const eIdx = times.indexOf(win.end);
+    const i0 = sIdx !== -1 ? sIdx : 0;
+    const i1 = eIdx !== -1 ? eIdx : hoursCount - 1;
+    if (i1 < i0) return;
+    const x0 = xOf(i0);
+    const x1 = Math.max(x0 + 14, xOf(i1));
+    const winTier = classifyWindTier(win.peakWindMph, win.peakGustMph);
+    const col = TIER_HEX[winTier.tier] || '#0f9d8a';
+    const midX = Math.max(padL + 18, Math.min(W - padR - 18, (x0 + x1) / 2));
+    const isActive = clampedSel >= i0 && clampedSel <= i1;
+
+    windowHighlightsList.push(`
+      <rect x="${x0.toFixed(1)}" y="${padT}" width="${(x1 - x0).toFixed(1)}" height="${plotH}" fill="${col}" opacity="${isActive ? '0.11' : '0.05'}" />
+      <line x1="${x0.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT}" stroke="${col}" stroke-width="${isActive ? '3.5' : '2.5'}" stroke-linecap="round" />
+    `);
+
+    windowChipsList.push(`
+      <a href="#window-card-${idx}" class="chart-window-chip ${isActive ? 'active' : ''}" data-window-idx="${idx}" tabindex="0" aria-label="Jump to foiling window W${idx + 1} details below">
+        <title>Jump to W${idx + 1} details below</title>
+        <rect x="${(midX - 18).toFixed(1)}" y="${(padT - 20).toFixed(1)}" width="36" height="16" rx="8" fill="${col}" opacity="${isActive ? '1' : '0.9'}" class="chart-window-chip-bg" />
+        <text x="${midX.toFixed(1)}" y="${(padT - 9).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" font-family="var(--font-mono)">W${idx + 1}↓</text>
+      </a>
+    `);
+  });
+  const windowHighlightsSvg = windowHighlightsList.join('');
+  const windowChipsSvg = windowChipsList.join('');
 
   const yTicks = [];
   const step = maxMph <= 25 ? 5 : 10;
@@ -231,6 +241,8 @@ export function renderMultiModelChart(
       <text x="${padL - 8}" y="13" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
       <!-- Interactive hit columns -->
       ${hitRects.join('')}
+      <!-- Linkified W1/W2 window chips on top so clicks always hit them -->
+      ${windowChipsSvg}
     </svg>
     <div class="chart-legend">
       ${activeModels
@@ -253,6 +265,20 @@ export function renderMultiModelChart(
     container.querySelectorAll('.chart-hit').forEach((rect) => {
       rect.addEventListener('click', () => {
         onSelectHour(Number(rect.dataset.hourIdx));
+      });
+    });
+  }
+
+  if (typeof onSelectWindow === 'function') {
+    container.querySelectorAll('.chart-window-chip').forEach((chip) => {
+      const trigger = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onSelectWindow(Number(chip.dataset.windowIdx));
+      };
+      chip.addEventListener('click', trigger);
+      chip.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') trigger(e);
       });
     });
   }

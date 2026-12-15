@@ -834,7 +834,7 @@ function renderForecast() {
   // 1. Foiling Windows (>= 8 mph) linked to chart W1/W2 brackets
   const windows = findFoilingWindows(models, 48);
 
-  // 2. Interactive SVG Multi-Model Chart (at top of Forecast tab with rating bands + W1/W2 highlights)
+  // 2. Interactive SVG Multi-Model Chart (at top of Forecast tab with rating bands + linkified W1/W2 chips)
   renderMultiModelChart(
     $('forecastChart'),
     models,
@@ -844,7 +844,25 @@ function renderForecast() {
       state.selectedHourIdx = idx;
       renderForecast();
     },
-    windows
+    windows,
+    (winIdx) => {
+      const targetWin = windows[winIdx];
+      if (targetWin && hours.length) {
+        const pIdx = targetWin.peakTime ? hours.indexOf(targetWin.peakTime) : -1;
+        const sIdx = hours.indexOf(targetWin.start);
+        const jumpIdx = pIdx !== -1 ? pIdx : sIdx !== -1 ? sIdx : 0;
+        state.selectedHourIdx = jumpIdx;
+        renderForecast();
+      }
+      const card = document.getElementById(`window-card-${winIdx}`);
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.classList.remove('just-linked');
+        void card.offsetWidth;
+        card.classList.add('just-linked');
+        setTimeout(() => card.classList.remove('just-linked'), 1600);
+      }
+    }
   );
 
   // 3. Rated Foiling Windows cards linked directly to W1/W2 markers above
@@ -872,7 +890,7 @@ function renderForecast() {
           const jumpIdx = pIdx !== -1 ? pIdx : i0;
           const isActive = inChart && selIdx >= i0 && selIdx <= i1;
           return `
-            <button type="button" class="window-card ${isActive ? 'active' : ''}" data-window-jump="${jumpIdx}">
+            <button type="button" id="window-card-${idx}" class="window-card ${isActive ? 'active' : ''}" data-window-jump="${jumpIdx}" data-window-idx="${idx}">
               <div>
                 <div class="window-head">
                   <span class="window-badge ${tier.tier} mono">W${idx + 1}</span>
