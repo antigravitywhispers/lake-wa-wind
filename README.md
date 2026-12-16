@@ -44,6 +44,7 @@ Replace jumping between 6+ separate sites and apps (WSDOT traffic cameras, Kirkl
 ### Repo & Deployment Workflow
 - **Public repo:** `github.com/antigravitywhispers/lake-wa-wind` (no private secrets or hardcoded third-party API keys).
 - **Production branch:** `initial-app` (Cloudflare Pages builds and deploys directly on push to `initial-app`).
+- **Auto-push after UX/UI tests:** Commit verified work directly on `initial-app` and push to `origin/initial-app` as soon as unit and UX/UI tests pass so Cloudflare Pages updates immediately (rollback/revert can always be done if needed).
 - **Commit style:** Direct commits and pushes rather than PRs (unless asked otherwise), committing after every turn that makes changes with a clear description of both *what* changed and *why*.
 
 ---
