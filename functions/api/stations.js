@@ -39,24 +39,86 @@ function convertNwsTempToF(obj) {
 }
 
 async function fetchNwsStation(meta) {
-  const url = `https://api.weather.gov/stations/${meta.id}/observations/latest`;
-  const res = await fetchWithTimeout(
-    url,
-    { headers: { Accept: 'application/geo+json' } },
-    7500
-  );
-  if (!res.ok) throw new Error(`${meta.id} HTTP ${res.status}`);
-  const data = await res.json();
-  const p = data.properties || {};
+  const histUrl = `https://api.weather.gov/stations/${meta.id}/observations?limit=24`;
+  let features = [];
+  try {
+    const res = await fetchWithTimeout(
+      histUrl,
+      { headers: { Accept: 'application/geo+json' } },
+      8000
+    );
+    if (res.ok) {
+      const data = await res.json();
+      features = Array.isArray(data.features) ? data.features : [];
+    }
+  } catch {
+    // Fall through to /observations/latest
+  }
 
-  const windMph = convertNwsSpeedToMph(p.windSpeed);
-  const gustMph = convertNwsSpeedToMph(p.windGust);
-  const dirDeg = toNumber(p.windDirection?.value);
-  const airTempF = convertNwsTempToF(p.temperature);
-  const pressureHpa =
-    p.barometricPressure?.value != null
-      ? Math.round((Number(p.barometricPressure.value) / 100) * 10) / 10
-      : null;
+  if (features.length === 0) {
+    const latestUrl = `https://api.weather.gov/stations/${meta.id}/observations/latest`;
+    const res = await fetchWithTimeout(
+      latestUrl,
+      { headers: { Accept: 'application/geo+json' } },
+      7500
+    );
+    if (!res.ok) throw new Error(`${meta.id} HTTP ${res.status}`);
+    const data = await res.json();
+    if (data?.properties) features = [{ properties: data.properties }];
+  }
+
+  const parsed = features
+    .map((f) => {
+      const p = f?.properties || {};
+      const windMph = convertNwsSpeedToMph(p.windSpeed);
+      const gustMph = convertNwsSpeedToMph(p.windGust);
+      const dirDeg = toNumber(p.windDirection?.value);
+      const airTempF = convertNwsTempToF(p.temperature);
+      const pressureHpa =
+        p.barometricPressure?.value != null
+          ? Math.round((Number(p.barometricPressure.value) / 100) * 10) / 10
+          : null;
+      return {
+        time: p.timestamp || null,
+        windMph,
+        gustMph,
+        dirDeg,
+        dirCardinal: degToCardinal(dirDeg),
+        airTempF,
+        pressureHpa,
+        textDescription: p.textDescription || null,
+      };
+    })
+    .filter((pt) => pt.time && (pt.windMph !== null || pt.airTempF !== null));
+
+  const latest =
+    parsed.find((pt) => pt.windMph !== null) ||
+    parsed[0] || {
+      time: null,
+      windMph: null,
+      gustMph: null,
+      dirDeg: null,
+      dirCardinal: null,
+      airTempF: null,
+      pressureHpa: null,
+      textDescription: null,
+    };
+
+  const cutoffMs = Date.now() - 24 * 3600_000;
+  const history = parsed
+    .filter((pt) => {
+      const ts = Date.parse(pt.time);
+      return !Number.isNaN(ts) && ts >= cutoffMs;
+    })
+    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+    .map((pt) => ({
+      time: pt.time,
+      windMph: pt.windMph,
+      gustMph: pt.gustMph,
+      dirDeg: pt.dirDeg,
+      dirCardinal: pt.dirCardinal,
+      airTempF: pt.airTempF,
+    }));
 
   return {
     id: meta.id,
@@ -65,31 +127,86 @@ async function fetchNwsStation(meta) {
     source: 'NOAA / NWS',
     lat: meta.lat,
     lon: meta.lon,
-    windMph,
-    gustMph,
-    dirDeg,
-    dirCardinal: degToCardinal(dirDeg),
-    airTempF,
-    pressureHpa,
-    textDescription: p.textDescription || null,
-    timestamp: p.timestamp || null,
+    windMph: latest.windMph,
+    gustMph: latest.gustMph,
+    dirDeg: latest.dirDeg,
+    dirCardinal: latest.dirCardinal,
+    airTempF: latest.airTempF,
+    pressureHpa: latest.pressureHpa,
+    textDescription: latest.textDescription,
+    timestamp: latest.time,
+    history,
     sourceUrl: `https://www.weather.gov/wrh/timeseries?site=${meta.id}`,
   };
 }
 
-async function fetchNoaaSeattleWaterfront() {
-  const url =
-    'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?date=latest&station=9447130&product=wind&units=english&time_zone=lst_ldt&format=json';
-  const res = await fetchWithTimeout(url, {}, 7000);
-  if (!res.ok) throw new Error(`NOAA 9447130 HTTP ${res.status}`);
-  const data = await res.json();
-  const row = data.data?.[0];
-  if (!row) throw new Error('No NOAA 9447130 wind rows');
+function noaaGmtToIso(raw) {
+  if (!raw) return null;
+  const m = String(raw).trim().match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?$/);
+  if (!m) return raw;
+  return `${m[1]}T${m[2]}:${m[3] || '00'}Z`;
+}
 
-  // NOAA CO-OPS units=english returns wind speed in knots
-  const windMph = ktToMph(toNumber(row.s));
-  const gustMph = ktToMph(toNumber(row.g));
-  const dirDeg = toNumber(row.d);
+async function fetchNoaaSeattleWaterfront() {
+  const windUrl =
+    'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?range=12&station=9447130&product=wind&units=english&time_zone=gmt&format=json';
+  const tempUrl =
+    'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?range=12&station=9447130&product=air_temperature&units=english&time_zone=gmt&format=json';
+
+  const [windRes, tempRes] = await Promise.allSettled([
+    fetchWithTimeout(windUrl, {}, 7500),
+    fetchWithTimeout(tempUrl, {}, 6500),
+  ]);
+
+  if (windRes.status !== 'fulfilled' || !windRes.value.ok) {
+    throw new Error(
+      `NOAA 9447130 HTTP ${windRes.status === 'fulfilled' ? windRes.value.status : windRes.reason?.message || 'error'}`
+    );
+  }
+  const windData = await windRes.value.json();
+  const rows = Array.isArray(windData.data) ? windData.data : [];
+  if (!rows.length) throw new Error('No NOAA 9447130 wind rows');
+
+  const tempByTime = new Map();
+  if (tempRes.status === 'fulfilled' && tempRes.value.ok) {
+    try {
+      const tData = await tempRes.value.json();
+      for (const r of tData.data || []) {
+        const val = toNumber(r.v);
+        if (r.t && val !== null) tempByTime.set(r.t, Math.round(val * 10) / 10);
+      }
+    } catch {
+      // Ignore optional air temperature failure
+    }
+  }
+
+  // Downsample 6-min CO-OPS rows to ~12-min cadence (keeping newest row) for compact payloads
+  const history = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (rows.length > 65 && i % 2 !== 0 && i !== rows.length - 1) continue;
+    const r = rows[i];
+    const windMph = ktToMph(toNumber(r.s));
+    const gustMph = ktToMph(toNumber(r.g));
+    const dirDeg = toNumber(r.d);
+    const airTempF = tempByTime.has(r.t) ? tempByTime.get(r.t) : null;
+    if (windMph === null && airTempF === null) continue;
+    history.push({
+      time: noaaGmtToIso(r.t),
+      windMph,
+      gustMph,
+      dirDeg,
+      dirCardinal: r.dr || degToCardinal(dirDeg),
+      airTempF,
+    });
+  }
+
+  const latestRow = rows[rows.length - 1];
+  const latestWindMph = ktToMph(toNumber(latestRow.s));
+  const latestGustMph = ktToMph(toNumber(latestRow.g));
+  const latestDirDeg = toNumber(latestRow.d);
+  const latestAirTemp =
+    tempByTime.get(latestRow.t) ??
+    (tempByTime.size ? [...tempByTime.values()][tempByTime.size - 1] : null);
 
   return {
     id: 'NOAA-9447130',
@@ -98,14 +215,15 @@ async function fetchNoaaSeattleWaterfront() {
     source: 'NOAA CO-OPS',
     lat: 47.6026,
     lon: -122.3393,
-    windMph,
-    gustMph,
-    dirDeg,
-    dirCardinal: row.dr || degToCardinal(dirDeg),
-    airTempF: null,
+    windMph: latestWindMph,
+    gustMph: latestGustMph,
+    dirDeg: latestDirDeg,
+    dirCardinal: latestRow.dr || degToCardinal(latestDirDeg),
+    airTempF: latestAirTemp,
     pressureHpa: null,
     textDescription: null,
-    timestamp: row.t ? row.t : null,
+    timestamp: noaaGmtToIso(latestRow.t),
+    history,
     sourceUrl: 'https://tidesandcurrents.noaa.gov/stationhome.html?id=9447130',
   };
 }

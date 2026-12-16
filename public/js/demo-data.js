@@ -68,24 +68,31 @@ export function buildDemoBundle(scenario = 'southerly') {
   const baseDir = isLight ? 345 : 192;
   const baseCardinal = isLight ? 'NNW' : 'SSW';
 
-  // Build 24h buoy history (wind, gusts, and realistic diurnal air temp curve)
-  const history24h = [];
-  for (let i = 23; i >= 0; i--) {
-    const t = new Date(now - i * 3600_000);
-    const factor = 0.68 + 0.35 * Math.sin(((24 - i) / 24) * Math.PI);
-    const w = Math.max(2, Math.round(baseWind * factor * 10) / 10);
-    const g = Math.round((w + (baseGust - baseWind) * 0.85) * 10) / 10;
-    const hr = t.getHours();
-    const airTempF = Math.round((47.5 + Math.sin(((hr - 8) / 24) * Math.PI * 2) * 4.5) * 10) / 10;
-    history24h.push({
-      time: t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
-      windMph: w,
-      gustMph: g,
-      dirDeg: (baseDir + Math.round(Math.sin(i) * 10) + 360) % 360,
-      dirCardinal: baseCardinal,
-      airTempF,
-    });
-  }
+  // Build 24h buoy history (ISO timestamps, wind, gusts, and realistic diurnal air temp curve)
+  const makeStationHistory = (hours, stepMin, windOffset, gustOffset, tempOffset, phase = 0) => {
+    const pts = [];
+    const totalSteps = Math.floor((hours * 60) / stepMin);
+    for (let i = totalSteps; i >= 0; i--) {
+      const t = new Date(now - i * stepMin * 60_000);
+      const frac = (totalSteps - i) / Math.max(1, totalSteps);
+      const factor = 0.68 + 0.35 * Math.sin(frac * Math.PI + phase);
+      const w = Math.max(1.5, Math.round((baseWind * factor + windOffset) * 10) / 10);
+      const g = Math.max(w, Math.round((w + Math.max(1, (baseGust - baseWind) * 0.85 + gustOffset)) * 10) / 10);
+      const hr = t.getHours() + t.getMinutes() / 60;
+      const airTempF = Math.round((47.5 + tempOffset + Math.sin(((hr - 8) / 24) * Math.PI * 2) * 4.5) * 10) / 10;
+      pts.push({
+        time: t.toISOString(),
+        windMph: w,
+        gustMph: g,
+        dirDeg: (baseDir + Math.round(Math.sin(i * 0.4 + phase) * 10) + 360) % 360,
+        dirCardinal: baseCardinal,
+        airTempF,
+      });
+    }
+    return pts;
+  };
+
+  const history24h = makeStationHistory(24, 60, 0, 0, 0, 0);
 
   return {
     isDemo: true,
@@ -133,6 +140,7 @@ export function buildDemoBundle(scenario = 'southerly') {
       dirDeg: (baseDir + 8) % 360,
       dirCardinal: isLight ? 'N' : 'S',
       airTempF: 48,
+      history: makeStationHistory(12, 30, -1.5, -0.8, -0.6, 0.25),
       webcam: {
         type: 'image',
         url: buildDemoCamDataUri(
@@ -238,6 +246,7 @@ export function buildDemoBundle(scenario = 'southerly') {
           dirCardinal: isLight ? 'NNW' : 'S',
           airTempF: 47,
           timestamp: new Date(now - 14 * 60_000).toISOString(),
+          history: makeStationHistory(12, 60, -2.0, -1.2, -1.5, -0.3),
           sourceUrl: 'https://www.weather.gov/wrh/timeseries?site=KPAE',
         },
         {
@@ -253,6 +262,7 @@ export function buildDemoBundle(scenario = 'southerly') {
           dirCardinal: baseCardinal,
           airTempF: 49,
           timestamp: new Date(now - 6 * 60_000).toISOString(),
+          history: makeStationHistory(12, 30, 1.9, 1.4, 0.5, 0.15),
           sourceUrl: 'https://tidesandcurrents.noaa.gov/stationhome.html?id=9447130',
         },
         {
@@ -268,6 +278,7 @@ export function buildDemoBundle(scenario = 'southerly') {
           dirCardinal: baseCardinal,
           airTempF: 50,
           timestamp: new Date(now - 12 * 60_000).toISOString(),
+          history: makeStationHistory(12, 60, -0.8, -0.4, 1.1, -0.15),
           sourceUrl: 'https://www.weather.gov/wrh/timeseries?site=KBFI',
         },
         {
@@ -283,6 +294,7 @@ export function buildDemoBundle(scenario = 'southerly') {
           dirCardinal: baseCardinal,
           airTempF: 50,
           timestamp: new Date(now - 11 * 60_000).toISOString(),
+          history: makeStationHistory(12, 60, 0.5, 0.4, 1.0, 0.35),
           sourceUrl: 'https://www.weather.gov/wrh/timeseries?site=KRNT',
         },
         {
@@ -298,6 +310,7 @@ export function buildDemoBundle(scenario = 'southerly') {
           dirCardinal: baseCardinal,
           airTempF: 49,
           timestamp: new Date(now - 10 * 60_000).toISOString(),
+          history: makeStationHistory(12, 60, 1.6, 1.1, 0.4, -0.25),
           sourceUrl: 'https://www.weather.gov/wrh/timeseries?site=KSEA',
         },
       ],

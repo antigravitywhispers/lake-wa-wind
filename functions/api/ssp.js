@@ -307,6 +307,47 @@ async function fetchSspPwsWeather(pwsUrl) {
   }
 }
 
+async function fetchSspPwsHistory(pwsUrl) {
+  if (!pwsUrl || !pwsUrl.includes('/observations/current')) return [];
+  try {
+    const histUrl = pwsUrl.replace('/observations/current', '/observations/all/1day');
+    const res = await fetchWithTimeout(histUrl, {}, 6500);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const obsList = Array.isArray(data?.observations) ? data.observations : [];
+    if (!obsList.length) return [];
+
+    const cutoffMs = Date.now() - 24 * 3600_000;
+    const raw = [];
+    for (const obs of obsList) {
+      const time = obs.obsTimeUtc || obs.obsTimeLocal || null;
+      const ts = time ? Date.parse(time) : NaN;
+      if (Number.isNaN(ts) || ts < cutoffMs) continue;
+      const imp = obs.imperial || {};
+      const windMph = toNumber(imp.windspeedAvg ?? imp.windSpeed);
+      const gustMph = toNumber(imp.windgustHigh ?? imp.windGust);
+      const airTempF = toNumber(imp.tempAvg ?? imp.temp);
+      const dirDeg = toNumber(obs.winddirAvg ?? obs.winddir);
+      if (windMph === null && airTempF === null) continue;
+      raw.push({
+        time,
+        windMph,
+        gustMph,
+        dirDeg,
+        dirCardinal: degToCardinal(dirDeg),
+        airTempF,
+      });
+    }
+    raw.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    // Downsample dense 5-min PWS points to ~15-min spacing (<= 96 pts), preserving newest point
+    if (raw.length <= 96) return raw;
+    const step = Math.ceil(raw.length / 80);
+    return raw.filter((_, idx) => idx % step === 0 || idx === raw.length - 1);
+  } catch {
+    return [];
+  }
+}
+
 function parseSspConditionsFallback(html) {
   const plain = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -345,9 +386,10 @@ export async function onRequestGet() {
     const fallbackParsed = parseSspConditionsFallback(html);
     let { webcam, webcamIo, hasDirectEmbed, followSspPageUrl, forecastEmbed } = extractSspEmbeds(html);
 
-    // Fetch live KWASEATT232 weather & probe webcam.io snapshot in parallel
-    const [pwsWeather, resolvedWebcam] = await Promise.all([
+    // Fetch live KWASEATT232 current + 1-day history & probe webcam.io snapshot in parallel
+    const [pwsWeather, pwsHistory, resolvedWebcam] = await Promise.all([
       fetchSspPwsWeather(pwsUrl),
+      fetchSspPwsHistory(pwsUrl),
       webcamIo ? resolveWebcamIoBestView(webcam, webcamIo) : Promise.resolve(webcam),
     ]);
     webcam = resolvedWebcam;
@@ -390,6 +432,7 @@ export async function onRequestGet() {
         dirCardinal: conditions.dirCardinal ?? null,
         dirDeg: conditions.dirDeg ?? null,
         timestamp: pwsWeather?.timestamp || new Date().toISOString(),
+        history: pwsHistory,
         webcam,
         forecastEmbed,
         fetchedAt: new Date().toISOString(),

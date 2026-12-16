@@ -16,6 +16,8 @@ import {
   summarizeNext3Hours,
   classifyCamFreshness,
   findMatchingGear,
+  buildHistoricalStationSeries,
+  findClosestHistoryPoint,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_MASTS,
@@ -261,4 +263,44 @@ test('findMatchingGear returns compatible masts, booms, boards, and sails across
 
   const wingMatch = findMatchingGear('wing', 'wing-6m');
   assert.ok(wingMatch.groups[0].items.some((s) => s.name === '8.0 Maui'));
+});
+
+// Verify multi-station history builder aligns Buoy, SSP, and NOAA series within lookback windows.
+test('buildHistoricalStationSeries filters and orders station timeseries by lookback window', () => {
+  const demo = buildDemoBundle('southerly');
+  const now = Date.parse(demo.buoy.fetchedAt);
+  for (const hoursBack of [6, 12, 24]) {
+    const out = buildHistoricalStationSeries({
+      buoy: demo.buoy,
+      ssp: demo.ssp,
+      wsdotStations: demo.wsdot.weatherStations,
+      areaStations: demo.stations.stations,
+      hoursBack,
+      nowMs: now,
+    });
+    assert.ok(out.series.length >= 6);
+    assert.equal(out.series[0].key, 'kc-buoy');
+    assert.equal(out.series[1].key, 'ssp');
+    for (const s of out.series) {
+      assert.ok(s.points.every((p) => p.ts >= now - hoursBack * 3600_000));
+    }
+  }
+});
+
+// Verify closest-point lookup respects maxGapMs when scrubbing historical station charts.
+test('findClosestHistoryPoint returns nearest observation within tolerance or null', () => {
+  const base = Date.parse('2026-12-15T20:00:00Z');
+  const pts = [
+    { ts: base - 3600_000, windMph: 10 },
+    { ts: base, windMph: 14 },
+  ];
+  const cases = [
+    { target: base - 10 * 60_000, expectedWind: 14 },
+    { target: base - 50 * 60_000, expectedWind: 10 },
+    { target: base + 90 * 60_000, expectedWind: null },
+  ];
+  for (const tc of cases) {
+    const found = findClosestHistoryPoint(pts, tc.target, 30 * 60_000);
+    assert.equal(found ? found.windMph : null, tc.expectedWind);
+  }
 });

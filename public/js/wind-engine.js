@@ -966,3 +966,154 @@ export function findMatchingGear(category, itemId) {
     ],
   };
 }
+
+export const HISTORY_STATION_COLORS = {
+  'kc-buoy': '#0c7c92',
+  ssp: '#0f9d8a',
+  KRNT: '#d97706',
+  'NOAA-9447130': '#2563eb',
+  KBFI: '#7c3aed',
+  KSEA: '#db2777',
+  KPAE: '#64748b',
+  'WSDOT-520': '#059669',
+  'WSDOT-I90': '#ea580c',
+};
+
+const CORE_HISTORY_KEYS = new Set(['kc-buoy', 'ssp', 'KRNT', 'NOAA-9447130']);
+
+function normalizeHistoryPoints(rawPoints = [], minTs, maxTs) {
+  const out = [];
+  for (const pt of rawPoints || []) {
+    if (!pt || !pt.time) continue;
+    const ts = Date.parse(pt.time);
+    if (Number.isNaN(ts)) continue;
+    if (ts < minTs || ts > maxTs) continue;
+    if (pt.windMph == null && pt.airTempF == null) continue;
+    out.push({
+      ts,
+      time: pt.time,
+      windMph: pt.windMph ?? null,
+      gustMph: pt.gustMph ?? null,
+      dirDeg: pt.dirDeg ?? null,
+      dirCardinal: pt.dirCardinal || degToCardinal(pt.dirDeg),
+      airTempF: pt.airTempF ?? null,
+    });
+  }
+  out.sort((a, b) => a.ts - b.ts);
+  return out;
+}
+
+/**
+ * Build aligned multi-station historical series (Buoy, SSP, NOAA/NWS, CO-OPS, and recorded bridge history)
+ * filtered to the requested lookback window (e.g., 6h, 12h, 24h).
+ */
+export function buildHistoricalStationSeries({
+  buoy,
+  ssp,
+  wsdotStations = [],
+  areaStations = [],
+  hoursBack = 12,
+  nowMs = Date.now(),
+}) {
+  const minTs = nowMs - hoursBack * 3600_000;
+  const maxTs = nowMs + 10 * 60_000;
+  const candidates = [];
+
+  if (buoy?.ok && Array.isArray(buoy.history24h)) {
+    const pts = normalizeHistoryPoints(buoy.history24h, minTs, maxTs);
+    if (pts.length >= 2) {
+      candidates.push({
+        key: 'kc-buoy',
+        name: 'Lake WA Buoy',
+        shortName: 'Buoy',
+        color: HISTORY_STATION_COLORS['kc-buoy'],
+        defaultVisible: true,
+        points: pts,
+      });
+    }
+  }
+
+  if (ssp?.ok && Array.isArray(ssp.history)) {
+    const pts = normalizeHistoryPoints(ssp.history, minTs, maxTs);
+    if (pts.length >= 2) {
+      candidates.push({
+        key: 'ssp',
+        name: 'Sail Sand Point',
+        shortName: 'SSP',
+        color: HISTORY_STATION_COLORS.ssp,
+        defaultVisible: true,
+        points: pts,
+      });
+    }
+  }
+
+  const shortNames = {
+    KRNT: 'Renton (KRNT)',
+    'NOAA-9447130': 'Elliott Bay',
+    KBFI: 'Boeing Field',
+    KSEA: 'Sea-Tac',
+    KPAE: 'Paine Field',
+  };
+
+  for (const s of areaStations || []) {
+    if (!Array.isArray(s.history)) continue;
+    const pts = normalizeHistoryPoints(s.history, minTs, maxTs);
+    if (pts.length < 2) continue;
+    const key = s.id || s.name;
+    candidates.push({
+      key,
+      name: s.name,
+      shortName: shortNames[key] || s.id || s.name,
+      color: HISTORY_STATION_COLORS[key] || '#475569',
+      defaultVisible: CORE_HISTORY_KEYS.has(key),
+      points: pts,
+    });
+  }
+
+  for (const s of wsdotStations || []) {
+    if (!s.isBridge || !Array.isArray(s.history)) continue;
+    const pts = normalizeHistoryPoints(s.history, minTs, maxTs);
+    if (pts.length < 2) continue;
+    const key = s.id || s.name;
+    candidates.push({
+      key,
+      name: s.name,
+      shortName: /520/i.test(s.name) ? 'SR-520' : /90/i.test(s.name) ? 'I-90' : s.name,
+      color: HISTORY_STATION_COLORS[key] || '#059669',
+      defaultVisible: false,
+      points: pts,
+    });
+  }
+
+  // Order core stations first (Buoy, SSP, Renton, Elliott Bay), then perimeter stations
+  const order = ['kc-buoy', 'ssp', 'KRNT', 'NOAA-9447130', 'WSDOT-520', 'WSDOT-I90', 'KBFI', 'KSEA', 'KPAE'];
+  candidates.sort((a, b) => {
+    const ia = order.indexOf(a.key);
+    const ib = order.indexOf(b.key);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  return {
+    series: candidates,
+    minTs,
+    maxTs: nowMs,
+    hoursBack,
+  };
+}
+
+/**
+ * Find the closest historical point to targetTs within maxGapMs (used for interactive chart scrubbing).
+ */
+export function findClosestHistoryPoint(points = [], targetTs, maxGapMs = 50 * 60_000) {
+  if (!points || !points.length || targetTs == null) return null;
+  let best = null;
+  let bestDiff = Infinity;
+  for (const pt of points) {
+    const diff = Math.abs(pt.ts - targetTs);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = pt;
+    }
+  }
+  return bestDiff <= maxGapMs ? best : null;
+}

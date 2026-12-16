@@ -13,6 +13,8 @@ import {
   summarizeNext3Hours,
   classifyCamFreshness,
   findMatchingGear,
+  buildHistoricalStationSeries,
+  findClosestHistoryPoint,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_MASTS,
@@ -23,6 +25,8 @@ import {
   renderMultiModelChart,
   renderBuoyHistoryChart,
   renderTempHistoryChart,
+  renderMultiStationHistoryChart,
+  renderMultiStationTempChart,
   renderStationMap,
   MODEL_COLORS,
 } from './charts.js';
@@ -63,6 +67,9 @@ const state = {
   hiddenModels: new Set(),
   selectedHourIdx: 0,
   selectedMapStationKey: null,
+  historyHours: 12,
+  historyEnabledStations: null,
+  historySelectedTs: null,
   gearCategory: 'sail',
   selectedGearId: '6.3-goya',
   epinomoHour: 18,
@@ -1151,11 +1158,8 @@ function updateEpinomoControls() {
   }
 }
 
-function renderHistoricalTab() {
-  const { buoy, ssp, wsdot, stations } = state.data;
-  const unitLbl = formatUnitLabel(state.unit);
+function renderBuoyStats(buoy, unitLbl) {
   const latest = buoy?.latest;
-
   const stats = [
     {
       label: 'Mid-Lake Wind',
@@ -1174,7 +1178,6 @@ function renderHistoricalTab() {
       val: buoy?.waterTempF != null ? `${buoy.waterTempF.toFixed(1)}°F` : '—',
     },
   ];
-
   $('buoyStatsGrid').innerHTML = stats
     .map(
       (s) => `
@@ -1184,9 +1187,158 @@ function renderHistoricalTab() {
       </div>`
     )
     .join('');
+}
 
-  renderBuoyHistoryChart($('buoyChart'), buoy?.history24h || [], state.unit);
-  renderTempHistoryChart($('buoyTempChart'), buoy?.history24h || [], buoy?.waterTempF ?? null);
+function renderHistoricalTab() {
+  const { buoy, ssp, wsdot, stations } = state.data;
+  const unitLbl = formatUnitLabel(state.unit);
+  const latest = buoy?.latest;
+
+  renderBuoyStats(buoy, unitLbl);
+
+  // Sync lookback window chips
+  document.querySelectorAll('[data-hist-hours]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.histHours) === state.historyHours);
+  });
+
+  const histBundle = buildHistoricalStationSeries({
+    buoy,
+    ssp,
+    wsdotStations: wsdot?.weatherStations || [],
+    areaStations: stations?.stations || [],
+    hoursBack: state.historyHours,
+  });
+
+  const allSeries = histBundle.series;
+  if (allSeries.length) {
+    if (!state.historyEnabledStations) {
+      const defaults = allSeries.filter((s) => s.defaultVisible).map((s) => s.key);
+      state.historyEnabledStations = new Set(defaults.length ? defaults : allSeries.map((s) => s.key));
+    }
+    const filterBar = $('historyStationFilterBar');
+    if (filterBar) {
+      const allSelected = allSeries.every((s) => state.historyEnabledStations.has(s.key));
+      filterBar.innerHTML = `
+        <span class="model-filter-label">Stations:</span>
+        ${allSeries
+          .map((s) => {
+            const checked = state.historyEnabledStations.has(s.key);
+            return `
+              <label class="model-checkbox-chip ${checked ? 'checked' : 'unchecked'}" style="--model-col:${s.color}">
+                <input type="checkbox" data-hist-station="${escapeHtml(s.key)}" ${checked ? 'checked' : ''} />
+                <span class="legend-swatch" style="background:${s.color}"></span>
+                <span>${escapeHtml(s.shortName)}</span>
+              </label>
+            `;
+          })
+          .join('')}
+        ${!allSelected ? '<button type="button" id="showAllHistStationsBtn" class="chip-btn">Show all</button>' : ''}
+      `;
+      filterBar.querySelectorAll('[data-hist-station]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const key = cb.dataset.histStation;
+          if (cb.checked) state.historyEnabledStations.add(key);
+          else state.historyEnabledStations.delete(key);
+          renderHistoricalTab();
+        });
+      });
+      const showAllBtn = $('showAllHistStationsBtn');
+      if (showAllBtn) {
+        showAllBtn.addEventListener('click', () => {
+          allSeries.forEach((s) => state.historyEnabledStations.add(s.key));
+          renderHistoricalTab();
+        });
+      }
+    }
+
+    const activeSeries = allSeries.filter((s) => state.historyEnabledStations.has(s.key));
+    const onSelectTs = (ts) => {
+      state.historySelectedTs = ts;
+      renderHistoricalTab();
+    };
+
+    renderMultiStationHistoryChart(
+      $('buoyChart'),
+      activeSeries,
+      histBundle.minTs,
+      histBundle.maxTs,
+      state.unit,
+      state.historySelectedTs,
+      onSelectTs
+    );
+    renderMultiStationTempChart(
+      $('buoyTempChart'),
+      activeSeries,
+      histBundle.minTs,
+      histBundle.maxTs,
+      buoy?.waterTempF ?? null,
+      state.historySelectedTs,
+      onSelectTs
+    );
+
+    const selBar = $('historySelectedBar');
+    if (selBar) {
+      if (state.historySelectedTs != null && activeSeries.length) {
+        const clampedTs = Math.max(histBundle.minTs, Math.min(histBundle.maxTs, state.historySelectedTs));
+        const timeStr = formatLocalTime(new Date(clampedTs).toISOString());
+        const cards = activeSeries
+          .map((s) => {
+            const pt = findClosestHistoryPoint(s.points, clampedTs);
+            if (!pt) {
+              return `
+                <div class="model-readout-pill" data-hist-readout="${escapeHtml(s.key)}" style="--model-col:${s.color}">
+                  <div class="model-readout-head">
+                    <span class="model-readout-name"><span class="model-dot" style="background:${s.color}"></span>${escapeHtml(s.shortName)}</span>
+                  </div>
+                  <div class="model-readout-vals mono"><small>No reading nearby</small></div>
+                </div>
+              `;
+            }
+            const avgStr = pt.windMph != null ? formatSpeed(pt.windMph, state.unit, 1) : '—';
+            const gustStr = pt.gustMph != null ? ` · G <strong>${formatSpeed(pt.gustMph, state.unit, 1)}</strong>` : '';
+            const tempStr = pt.airTempF != null ? ` · ${Math.round(pt.airTempF)}°F` : '';
+            const dirStr = pt.dirDeg != null ? degToCardinal(pt.dirDeg) : '';
+            return `
+              <div class="model-readout-pill" data-hist-readout="${escapeHtml(s.key)}" style="--model-col:${s.color}">
+                <div class="model-readout-head">
+                  <span class="model-readout-name"><span class="model-dot" style="background:${s.color}"></span>${escapeHtml(s.shortName)}</span>
+                  ${dirStr ? `<span class="model-readout-dir mono">${escapeHtml(dirStr)}</span>` : ''}
+                </div>
+                <div class="model-readout-vals mono">
+                  <strong>${avgStr}</strong>${gustStr} <small>${unitLbl}${escapeHtml(tempStr)}</small>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        selBar.classList.remove('hidden');
+        selBar.innerHTML = `
+          <div class="selected-hour-summary">
+            <div><strong>Historical Snapshot · ${escapeHtml(timeStr)}</strong></div>
+            <button type="button" id="clearHistSelectionBtn" class="chip-btn">Clear</button>
+          </div>
+          <div class="selected-models-grid">${cards}</div>
+        `;
+        $('clearHistSelectionBtn')?.addEventListener('click', () => {
+          state.historySelectedTs = null;
+          renderHistoricalTab();
+        });
+      } else {
+        selBar.classList.add('hidden');
+        selBar.innerHTML = '';
+      }
+    }
+  } else {
+    const filterBar = $('historyStationFilterBar');
+    if (filterBar) filterBar.innerHTML = '';
+    const selBar = $('historySelectedBar');
+    if (selBar) {
+      selBar.classList.add('hidden');
+      selBar.innerHTML = '';
+    }
+    renderBuoyHistoryChart($('buoyChart'), buoy?.history24h || [], state.unit);
+    renderTempHistoryChart($('buoyTempChart'), buoy?.history24h || [], buoy?.waterTempF ?? null);
+  }
 
   const wetsuit = recommendWetsuit(buoy?.waterTempF);
   const noteParts = [];
@@ -1566,6 +1718,14 @@ function wireEvents() {
 
   document.querySelectorAll('[data-spot]').forEach((btn) => {
     btn.addEventListener('click', () => loadForecastSpot(btn.dataset.spot));
+  });
+
+  document.querySelectorAll('[data-hist-hours]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.historyHours = Number(btn.dataset.histHours) || 12;
+      state.historySelectedTs = null;
+      renderHistoricalTab();
+    });
   });
 
   document.querySelectorAll('[data-epi-hour]').forEach((btn) => {

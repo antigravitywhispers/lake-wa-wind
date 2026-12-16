@@ -320,8 +320,8 @@
         <article class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">King County Buoy · 24h Wind History</h2>
-              <p class="card-subtitle">Mid-lake profiling buoy sustained wind, gusts &amp; surface water telemetry</p>
+              <h2 class="card-title">Station Wind History (Buoy, SSP &amp; Area Sensors)</h2>
+              <p class="card-subtitle">Recent multi-station wind &amp; gusts · tap chart to inspect readings at any time</p>
             </div>
             <a
               class="btn"
@@ -334,15 +334,25 @@
           </div>
 
           <div id="buoyStatsGrid" class="stat-grid"></div>
+
+          <div class="spot-switcher" role="group" aria-label="Historical lookback window" style="margin-bottom: 10px;">
+            <button type="button" class="chip-btn" data-hist-hours="6">Last 6h</button>
+            <button type="button" class="chip-btn active" data-hist-hours="12">Last 12h</button>
+            <button type="button" class="chip-btn" data-hist-hours="24">Last 24h</button>
+          </div>
+
+          <div id="historyStationFilterBar" class="model-filter-bar" role="group" aria-label="Toggle historical stations"></div>
+
           <div id="buoyChart" class="chart-wrap"></div>
+          <div id="historySelectedBar" class="selected-hour-bar forecast-selected hidden"></div>
           <div id="buoyExtraNote" class="rigging-note"></div>
         </article>
 
         <article class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">24-Hour Temperature History</h2>
-              <p class="card-subtitle">King County buoy air temperature curve &amp; surface lake water temp</p>
+              <h2 class="card-title">Station Temperature History</h2>
+              <p class="card-subtitle">Air temperature across selected stations &amp; Lake Washington surface water temp</p>
             </div>
           </div>
           <div id="buoyTempChart" class="chart-wrap"></div>

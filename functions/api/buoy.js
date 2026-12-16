@@ -118,6 +118,56 @@ async function fetchScrapeTable(types, year, month) {
   return null;
 }
 
+function pacificDateTimeToIso(dtText) {
+  if (!dtText) return null;
+  const s = String(dtText).trim();
+  // Match M/D/YYYY H:MM(:SS)? (AM/PM)? or YYYY-MM-DD H:MM(:SS)?
+  let year, month, day, hour, minute, second = 0;
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (m) {
+    month = Number(m[1]);
+    day = Number(m[2]);
+    year = Number(m[3]);
+    hour = Number(m[4]);
+    minute = Number(m[5]);
+    second = Number(m[6] || 0);
+    const ampm = m[7] ? m[7].toUpperCase() : null;
+    if (ampm === 'PM' && hour < 12) hour += 12;
+    if (ampm === 'AM' && hour === 12) hour = 0;
+  } else {
+    m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m) {
+      const parsed = Date.parse(s);
+      return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+    }
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+    hour = Number(m[4]);
+    minute = Number(m[5]);
+    second = Number(m[6] || 0);
+  }
+
+  // Convert Pacific wall-clock components to exact UTC instant via Intl offset probe
+  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const parts = fmt.formatToParts(new Date(guessUtc));
+  const get = (t) => Number(parts.find((p) => p.type === t)?.value || 0);
+  const pacHour = get('hour') === 24 ? 0 : get('hour');
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), pacHour, get('minute'), get('second'));
+  const offsetMs = guessUtc - asUtc;
+  return new Date(guessUtc + offsetMs).toISOString();
+}
+
 function parseMeteorologyTable(table) {
   const { headers, rows } = table;
   const findCol = (patterns) =>
@@ -143,8 +193,10 @@ function parseMeteorologyTable(table) {
     const humidity = rhCol !== -1 ? toNumber(r[rhCol]) : null;
 
     if (windMph === null && airTempF === null) continue;
+    const timeIso = pacificDateTimeToIso(dtText);
     points.push({
-      time: dtText,
+      time: timeIso || dtText,
+      rawTime: dtText,
       windMph,
       gustMph,
       dirDeg,

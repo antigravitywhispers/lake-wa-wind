@@ -4,6 +4,7 @@ import {
   degToCardinal,
   windFlowRotationDeg,
   classifyWindTier,
+  findClosestHistoryPoint,
   MPH_TO_KT,
   MPH_TO_KPH,
 } from './wind-engine.js';
@@ -495,6 +496,330 @@ export function renderTempHistoryChart(container, history = [], waterTempF = nul
       }
     </div>
   `;
+}
+
+function formatAxisClock(ts) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * Render an interactive multi-station historical wind & gust SVG chart aligned on a shared real-time axis.
+ */
+export function renderMultiStationHistoryChart(
+  container,
+  seriesList = [],
+  minTs,
+  maxTs,
+  unit = 'mph',
+  selectedTs = null,
+  onSelectTs = null
+) {
+  if (!container) return;
+  const active = (seriesList || []).filter(
+    (s) => s.points && s.points.filter((p) => p.windMph != null).length >= 2
+  );
+  if (!active.length) {
+    container.innerHTML =
+      '<div class="empty-state">Select one or more stations above to compare historical wind speeds.</div>';
+    return;
+  }
+
+  const spanMs = Math.max(60_000, (maxTs || Date.now()) - (minTs || Date.now() - 12 * 3600_000));
+  let maxMph = 18;
+  for (const s of active) {
+    for (const p of s.points) {
+      if (p.windMph != null) maxMph = Math.max(maxMph, p.windMph);
+      if (p.gustMph != null) maxMph = Math.max(maxMph, p.gustMph);
+    }
+  }
+  maxMph = Math.ceil((maxMph + 3) / 5) * 5;
+
+  const W = 720;
+  const H = 228;
+  const padL = 38;
+  const padR = 14;
+  const padT = 22;
+  const padB = 30;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const xOfTs = (ts) => padL + Math.max(0, Math.min(1, (ts - minTs) / spanMs)) * plotW;
+  const yOf = (mph) => padT + plotH - (Math.min(mph, maxMph) / maxMph) * plotH;
+
+  const yTicks = [];
+  const step = maxMph <= 25 ? 5 : 10;
+  for (let v = 0; v <= maxMph; v += step) yTicks.push(v);
+
+  const baselineY = yOf(8);
+  const baselineLabel =
+    unit === 'kt'
+      ? `8 mph (${(8 * MPH_TO_KT).toFixed(1)} kt) baseline`
+      : unit === 'kph'
+        ? `8 mph (${(8 * MPH_TO_KPH).toFixed(1)} kph) baseline`
+        : '8 mph baseline';
+
+  const tickCount = 5;
+  const xTicks = [];
+  for (let i = 0; i <= tickCount; i++) {
+    const ts = minTs + (i / tickCount) * spanMs;
+    const anchor = i === 0 ? 'start' : i === tickCount ? 'end' : 'middle';
+    xTicks.push(
+      `<text x="${xOfTs(ts).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" class="chart-axis-text">${formatAxisClock(ts)}</text>`
+    );
+  }
+
+  const windPaths = active.map((s) => {
+    const pts = s.points
+      .filter((p) => p.windMph != null)
+      .map((p) => `${xOfTs(p.ts).toFixed(1)},${yOf(p.windMph).toFixed(1)}`);
+    if (pts.length < 2) return '';
+    return `<polyline fill="none" stroke="${s.color}" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="${pts.join(' ')}" />`;
+  });
+
+  const gustPaths = active.map((s) => {
+    const pts = s.points
+      .filter((p) => p.gustMph != null)
+      .map((p) => `${xOfTs(p.ts).toFixed(1)},${yOf(p.gustMph).toFixed(1)}`);
+    if (pts.length < 2) return '';
+    return `<polyline fill="none" stroke="${s.color}" stroke-width="1.35" stroke-dasharray="2 3.5" stroke-linecap="round" opacity="0.6" points="${pts.join(' ')}" />`;
+  });
+
+  const clampedTs = selectedTs != null ? Math.max(minTs, Math.min(maxTs, selectedTs)) : null;
+  const cursorSvg =
+    clampedTs != null
+      ? `<line x1="${xOfTs(clampedTs).toFixed(1)}" y1="${padT}" x2="${xOfTs(clampedTs).toFixed(1)}" y2="${H - padB}" class="chart-cursor-line" />`
+      : '';
+
+  const selectedDots =
+    clampedTs != null
+      ? active.map((s) => {
+          const pt = findClosestHistoryPoint(s.points, clampedTs);
+          if (!pt) return '';
+          const x = xOfTs(pt.ts).toFixed(1);
+          const out = [];
+          if (pt.gustMph != null) {
+            out.push(
+              `<circle cx="${x}" cy="${yOf(pt.gustMph).toFixed(1)}" r="3.1" fill="var(--surface)" stroke="${s.color}" stroke-width="1.5" />`
+            );
+          }
+          if (pt.windMph != null) {
+            out.push(
+              `<circle cx="${x}" cy="${yOf(pt.windMph).toFixed(1)}" r="4" fill="${s.color}" stroke="#ffffff" stroke-width="1.4" />`
+            );
+          }
+          return out.join('');
+        })
+      : [];
+
+  const slices = 24;
+  const colW = plotW / slices;
+  const hitRects = Array.from({ length: slices }, (_, i) => {
+    const x = padL + i * colW;
+    const sliceTs = Math.round(minTs + ((i + 0.5) / slices) * spanMs);
+    return `<rect x="${x.toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" fill="transparent" class="chart-hit" data-hist-ts="${sliceTs}" />`;
+  });
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-station historical wind and gust chart">
+      ${yTicks
+        .map((v) => {
+          const y = yOf(v).toFixed(1);
+          return `
+            <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-grid-line" />
+            <text x="${padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" class="chart-axis-text">${formatSpeed(v, unit)}</text>
+          `;
+        })
+        .join('')}
+      <line x1="${padL}" y1="${baselineY.toFixed(1)}" x2="${W - padR}" y2="${baselineY.toFixed(1)}" class="chart-baseline-line" />
+      <text x="${padL + 6}" y="${(baselineY + 12).toFixed(1)}" text-anchor="start" class="chart-baseline-label">${baselineLabel}</text>
+      ${cursorSvg}
+      ${gustPaths.join('')}
+      ${windPaths.join('')}
+      ${selectedDots.join('')}
+      ${xTicks.join('')}
+      <text x="${padL - 8}" y="11" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
+      ${hitRects.join('')}
+    </svg>
+    <div class="chart-legend">
+      ${active
+        .map(
+          (s) => `
+          <span class="legend-item">
+            <span class="legend-swatch" style="background:${s.color}"></span>
+            <span>${s.shortName}</span>
+          </span>`
+        )
+        .join('')}
+      <span class="legend-item">
+        <span class="legend-swatch legend-dotted"></span>
+        <span>Gusts</span>
+      </span>
+    </div>
+  `;
+
+  if (typeof onSelectTs === 'function') {
+    container.querySelectorAll('[data-hist-ts]').forEach((rect) => {
+      rect.addEventListener('click', () => {
+        onSelectTs(Number(rect.dataset.histTs));
+      });
+    });
+  }
+}
+
+/**
+ * Render an interactive multi-station historical air temperature SVG chart with lake surface water temp line.
+ */
+export function renderMultiStationTempChart(
+  container,
+  seriesList = [],
+  minTs,
+  maxTs,
+  waterTempF = null,
+  selectedTs = null,
+  onSelectTs = null
+) {
+  if (!container) return;
+  const active = (seriesList || []).filter(
+    (s) => s.points && s.points.filter((p) => p.airTempF != null).length >= 2
+  );
+  if (!active.length) {
+    container.innerHTML =
+      '<div class="empty-state">Temperature history is unavailable for the selected stations.</div>';
+    return;
+  }
+
+  const spanMs = Math.max(60_000, (maxTs || Date.now()) - (minTs || Date.now() - 12 * 3600_000));
+  let minF = Infinity;
+  let maxF = -Infinity;
+  for (const s of active) {
+    for (const p of s.points) {
+      if (p.airTempF != null) {
+        minF = Math.min(minF, p.airTempF);
+        maxF = Math.max(maxF, p.airTempF);
+      }
+    }
+  }
+  if (waterTempF != null && Number.isFinite(Number(waterTempF))) {
+    minF = Math.min(minF, Number(waterTempF));
+    maxF = Math.max(maxF, Number(waterTempF));
+  }
+  minF = Math.floor((minF - 2) / 5) * 5;
+  maxF = Math.ceil((maxF + 2) / 5) * 5;
+  if (maxF - minF < 10) maxF = minF + 10;
+
+  const W = 720;
+  const H = 192;
+  const padL = 38;
+  const padR = 14;
+  const padT = 22;
+  const padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const xOfTs = (ts) => padL + Math.max(0, Math.min(1, (ts - minTs) / spanMs)) * plotW;
+  const yOf = (temp) => padT + plotH - ((temp - minF) / (maxF - minF)) * plotH;
+
+  const yTicks = [];
+  const step = maxF - minF <= 25 ? 5 : 10;
+  for (let v = minF; v <= maxF; v += step) yTicks.push(v);
+
+  const tickCount = 5;
+  const xTicks = [];
+  for (let i = 0; i <= tickCount; i++) {
+    const ts = minTs + (i / tickCount) * spanMs;
+    const anchor = i === 0 ? 'start' : i === tickCount ? 'end' : 'middle';
+    xTicks.push(
+      `<text x="${xOfTs(ts).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" class="chart-axis-text">${formatAxisClock(ts)}</text>`
+    );
+  }
+
+  const tempPaths = active.map((s) => {
+    const pts = s.points
+      .filter((p) => p.airTempF != null)
+      .map((p) => `${xOfTs(p.ts).toFixed(1)},${yOf(p.airTempF).toFixed(1)}`);
+    if (pts.length < 2) return '';
+    return `<polyline fill="none" stroke="${s.color}" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" points="${pts.join(' ')}" />`;
+  });
+
+  const waterY = waterTempF != null ? yOf(Number(waterTempF)) : null;
+  const clampedTs = selectedTs != null ? Math.max(minTs, Math.min(maxTs, selectedTs)) : null;
+  const cursorSvg =
+    clampedTs != null
+      ? `<line x1="${xOfTs(clampedTs).toFixed(1)}" y1="${padT}" x2="${xOfTs(clampedTs).toFixed(1)}" y2="${H - padB}" class="chart-cursor-line" />`
+      : '';
+
+  const selectedDots =
+    clampedTs != null
+      ? active.map((s) => {
+          const pt = findClosestHistoryPoint(
+            s.points.filter((p) => p.airTempF != null),
+            clampedTs
+          );
+          if (!pt) return '';
+          return `<circle cx="${xOfTs(pt.ts).toFixed(1)}" cy="${yOf(pt.airTempF).toFixed(1)}" r="3.6" fill="${s.color}" stroke="#ffffff" stroke-width="1.3" />`;
+        })
+      : [];
+
+  const slices = 24;
+  const colW = plotW / slices;
+  const hitRects = Array.from({ length: slices }, (_, i) => {
+    const x = padL + i * colW;
+    const sliceTs = Math.round(minTs + ((i + 0.5) / slices) * spanMs);
+    return `<rect x="${x.toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" fill="transparent" class="chart-hit" data-hist-ts="${sliceTs}" />`;
+  });
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-station historical air and surface water temperature chart">
+      ${yTicks
+        .map((v) => {
+          const y = yOf(v).toFixed(1);
+          return `
+            <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-grid-line" />
+            <text x="${padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" class="chart-axis-text">${v}°</text>
+          `;
+        })
+        .join('')}
+      ${
+        waterY != null
+          ? `<line x1="${padL}" y1="${waterY.toFixed(1)}" x2="${W - padR}" y2="${waterY.toFixed(1)}" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="5 4" />
+             <rect x="${(W - padR - 126).toFixed(1)}" y="${(waterY - 17).toFixed(1)}" width="122" height="15" rx="4" fill="var(--surface)" opacity="0.88" />
+             <text x="${(W - padR - 8).toFixed(1)}" y="${(waterY - 6).toFixed(1)}" text-anchor="end" fill="#0284c7" font-size="10" font-weight="700" font-family="var(--font-sans)">Lake surface ${Number(waterTempF).toFixed(1)}°F</text>`
+          : ''
+      }
+      ${cursorSvg}
+      ${tempPaths.join('')}
+      ${selectedDots.join('')}
+      ${xTicks.join('')}
+      <text x="${padL - 8}" y="11" text-anchor="end" class="chart-unit-text">°F</text>
+      ${hitRects.join('')}
+    </svg>
+    <div class="chart-legend">
+      ${active
+        .map(
+          (s) => `
+          <span class="legend-item">
+            <span class="legend-swatch" style="background:${s.color}"></span>
+            <span>${s.shortName}</span>
+          </span>`
+        )
+        .join('')}
+      ${
+        waterTempF != null
+          ? `<span class="legend-item"><span class="legend-swatch legend-dashed" style="border-color:#0284c7"></span><span>Lake Water (${Number(waterTempF).toFixed(1)}°F)</span></span>`
+          : ''
+      }
+    </div>
+  `;
+
+  if (typeof onSelectTs === 'function') {
+    container.querySelectorAll('[data-hist-ts]').forEach((rect) => {
+      rect.addEventListener('click', () => {
+        onSelectTs(Number(rect.dataset.histTs));
+      });
+    });
+  }
 }
 
 /* ==========================================================================
