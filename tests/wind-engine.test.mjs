@@ -26,6 +26,7 @@ import {
 } from '../public/js/wind-engine.js';
 import { buildDemoBundle } from '../public/js/demo-data.js';
 import { extractSspEmbeds, extractSspPwsUrl } from '../functions/api/ssp.js';
+import { parseDelimitedTable, parseMeteorologyTable } from '../functions/api/buoy.js';
 
 test('unit conversions (mph, kph, kt) and compass formatting', () => {
   assert.equal(Math.round(mphToKt(10) * 10) / 10, 8.7);
@@ -303,4 +304,16 @@ test('findClosestHistoryPoint returns nearest observation within tolerance or nu
     const found = findClosestHistoryPoint(pts, tc.target, 30 * 60_000);
     assert.equal(found ? found.windMph : null, tc.expectedWind);
   }
+});
+
+// Verify King County Buoy DataScrape HTML banner before <table> does not corrupt the Date column.
+test('parseMeteorologyTable extracts ISO timestamps from King County DataScrape HTML', () => {
+  const html = `KING COUNTY LAKE BUOY PROVISIONAL DATA SUBJECT TO REVISION<table border='1'><tr><th>Date</th><th>Relative Humidity (%)</th><th>Atmosphere Pressure (mb)</th><th>Wind Speed (m/sec)</th><th>Wind Direction (degrees)</th><th>Air Temperature (°C)</th></tr><tr><td>12/15/2026 8:47:00 PM</td><td>65.5</td><td>1024.2</td><td>3.43</td><td>164.1</td><td>7.8</td></tr><tr><td>12/15/2026 9:02:00 PM</td><td>65.1</td><td>1024.3</td><td>3.09</td><td>156.1</td><td>7.65</td></tr></table>`;
+  const table = parseDelimitedTable(html);
+  const parsed = parseMeteorologyTable(table);
+  assert.ok(parsed);
+  assert.equal(parsed.history24h.length, 2);
+  assert.equal(parsed.latest.rawTime, '12/15/2026 9:02:00 PM');
+  assert.equal(parsed.latest.time, '2026-12-16T05:02:00.000Z');
+  assert.ok(parsed.latest.windMph > 6 && parsed.latest.windMph < 8);
 });

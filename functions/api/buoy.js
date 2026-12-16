@@ -34,11 +34,12 @@ function getPacificYearMonth(offsetMonths = 0) {
   return { year, month };
 }
 
-function parseDelimitedTable(text) {
+export function parseDelimitedTable(text) {
   const stripped = text
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<tr\b[^>]*>/gi, '\n')
     .replace(/<\/tr>/gi, '\n')
     .replace(/<\/t[dh]>/gi, '\t')
     .replace(/<[^>]+>/g, '')
@@ -168,12 +169,12 @@ function pacificDateTimeToIso(dtText) {
   return new Date(guessUtc + offsetMs).toISOString();
 }
 
-function parseMeteorologyTable(table) {
+export function parseMeteorologyTable(table) {
   const { headers, rows } = table;
   const findCol = (patterns) =>
     headers.findIndex((h) => patterns.some((re) => re.test(h)));
 
-  const dateCol = findCol([/^date/i, /date.*time/i, /time/i]);
+  const dateCol = findCol([/^date/i, /\bdate\b/i, /date.*time/i, /time/i]);
   const timeCol = dateCol === 0 && headers[1] && /^time$/i.test(headers[1]) ? 1 : -1;
   const windSpdCol = findCol([/wind.*speed/i, /wind.*avg/i, /wspd/i, /^wind$/i]);
   const windGustCol = findCol([/gust/i, /wind.*max/i, /max.*wind/i, /peak.*wind/i, /wind.*peak/i, /wmax/i, /max.*spd/i]);
@@ -271,14 +272,14 @@ export async function onRequestGet() {
   const prev = getPacificYearMonth(-1);
 
   const [metCurrent, profileCurrent, pageInfo] = await Promise.all([
-    fetchScrapeTable(['meteorology', 'weather', 'met'], cur.year, cur.month),
+    fetchScrapeTable(['met', 'meteorology', 'weather'], cur.year, cur.month),
     fetchScrapeTable(['profile'], cur.year, cur.month),
     fetchMeteorologyPageCharts(),
   ]);
 
   let metTable = metCurrent;
   if (!metTable) {
-    metTable = await fetchScrapeTable(['meteorology', 'weather', 'met'], prev.year, prev.month);
+    metTable = await fetchScrapeTable(['met', 'meteorology', 'weather'], prev.year, prev.month);
   }
 
   let profileTable = profileCurrent;
