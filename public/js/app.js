@@ -32,7 +32,16 @@ import {
   renderStationMap,
   MODEL_COLORS,
 } from './charts.js';
-import { buildDemoBundle } from './demo-data.js';
+
+let demoDataModPromise = null;
+let cachedDemoBuilder = null;
+async function loadDemoBuilder() {
+  if (cachedDemoBuilder) return cachedDemoBuilder;
+  if (!demoDataModPromise) demoDataModPromise = import('./demo-data.js');
+  const mod = await demoDataModPromise;
+  cachedDemoBuilder = mod.buildDemoBundle;
+  return cachedDemoBuilder;
+}
 
 const KIRKLAND_CAM = {
   id: 'kirkland-marina',
@@ -197,7 +206,7 @@ async function loadAllData({ forceDemo = false } = {}) {
   refreshBtn.classList.add('spinning');
 
   if (forceDemo) {
-    applyDemoData(state.demoScenario, 'Preview mode (sample Lake Washington scenario)');
+    await applyDemoData(state.demoScenario, 'Preview mode (sample Lake Washington scenario)');
     state.camCacheBust = Date.now();
     renderAll();
     refreshBtn.classList.remove('spinning');
@@ -205,6 +214,9 @@ async function loadAllData({ forceDemo = false } = {}) {
   }
 
   // 1. Instant paint from short-TTL (<= 30m) cache if fresh; never show >30m stale data
+  const loadStamp = Date.now();
+  state.camCacheBust = loadStamp;
+
   const cached = loadLiveCache(state.spot);
   if (cached) {
     state.isDemo = false;
@@ -213,13 +225,13 @@ async function loadAllData({ forceDemo = false } = {}) {
     $('statusDot').className = 'status-dot';
     const ageLbl = cached.ageMinutes < 1 ? 'just now' : `${cached.ageMinutes}m ago`;
     $('statusText').textContent = `Cached (${ageLbl}) · Updating…`;
-    state.camCacheBust = Date.now();
-    renderAll();
+    renderLiveSections();
   } else {
     $('statusText').textContent = 'Loading live feeds…';
   }
 
-  // 2. Fetch all live feeds in parallel and paint progressively as each responds
+  // 2. Fetch all live feeds in parallel and paint only affected sections progressively
+  //    Keep a single loadStamp for the whole load cycle so cameras are fetched ONCE (never 6x!)
   const endpoints = [
     { key: 'ssp', url: '/api/ssp', timeout: 14000, retries: 1 },
     { key: 'buoy', url: '/api/buoy', timeout: 11000, retries: 0 },
@@ -243,8 +255,7 @@ async function loadAllData({ forceDemo = false } = {}) {
         $('demoBanner').classList.add('hidden');
         $('statusDot').className = 'status-dot';
         $('statusText').textContent = `Updating live feeds…`;
-        state.camCacheBust = Date.now();
-        renderAll();
+        renderForEndpoint(ep.key);
       }
     })
   );
@@ -268,14 +279,13 @@ async function loadAllData({ forceDemo = false } = {}) {
     $('statusDot').className = 'status-dot demo';
     $('statusText').textContent = `Cached (${ageLbl}) · Refresh failed`;
   } else {
-    applyDemoData(
+    await applyDemoData(
       state.demoScenario,
       'Live feeds unreachable from this network — showing sample Lake WA scenario'
     );
+    renderLiveSections();
   }
 
-  state.camCacheBust = Date.now();
-  renderAll();
   refreshBtn.classList.remove('spinning');
 }
 
@@ -286,6 +296,7 @@ async function loadForecastSpot(spotKey) {
   });
 
   if (state.isDemo) {
+    const buildDemoBundle = await loadDemoBuilder();
     const demo = buildDemoBundle(state.demoScenario);
     state.data.forecast = demo.forecast;
     renderForecast();
@@ -301,10 +312,10 @@ async function loadForecastSpot(spotKey) {
   }
 }
 
-function applyDemoData(scenario, reasonText) {
+function applyDemoDataSync(scenario, reasonText) {
   state.isDemo = true;
   state.demoScenario = scenario;
-  const demo = buildDemoBundle(scenario);
+  const demo = cachedDemoBuilder(scenario);
   state.data = {
     buoy: demo.buoy,
     ssp: demo.ssp,
@@ -321,6 +332,11 @@ function applyDemoData(scenario, reasonText) {
   $('statusDot').className = 'status-dot demo';
   $('statusText').textContent = 'Preview Mode';
   state.camCacheBust = Date.now();
+}
+
+async function applyDemoData(scenario, reasonText) {
+  await loadDemoBuilder();
+  applyDemoDataSync(scenario, reasonText);
 }
 
 /* ---------- Camera List Builder ---------- */
@@ -371,11 +387,30 @@ function buildCameraList() {
 
 /* ---------- Renderers ---------- */
 
-function renderAll() {
+function renderLiveSections() {
   renderHeroAndStations();
   renderCams();
   renderForecast();
   renderHistoricalTab();
+}
+
+function renderForEndpoint(key) {
+  if (key === 'forecast') {
+    renderHeroAndStations();
+    renderForecast();
+  } else if (key === 'ssp' || key === 'wsdot') {
+    renderHeroAndStations();
+    renderCams();
+    renderHistoricalTab();
+  } else {
+    // buoy or stations
+    renderHeroAndStations();
+    renderHistoricalTab();
+  }
+}
+
+function renderAll() {
+  renderLiveSections();
   renderGearMatcher();
   renderCalculator();
   renderQuiverTable();
@@ -877,8 +912,12 @@ function renderCams() {
     });
   });
 
-  // Trigger offscreen preloading so previous cached frames never blank out during refresh
-  for (const cam of cams) {
+  // Only preload visible cameras immediately; preload all 7 once Cams tab is opened
+  const camsToPreload =
+    state.tab === 'cams'
+      ? cams
+      : [cams[sspIdx], ...quickCams].filter((c, i, arr) => c && arr.indexOf(c) === i);
+  for (const cam of camsToPreload) {
     if (cam.imageUrl) preloadCamFrame(cam, state.camCacheBust);
   }
 }
@@ -1753,6 +1792,10 @@ function setTab(tabName) {
   });
   if (tabName === 'forecast') {
     renderSspForecastEmbed();
+  } else if (tabName === 'cams') {
+    for (const cam of buildCameraList()) {
+      if (cam.imageUrl) preloadCamFrame(cam, state.camCacheBust);
+    }
   }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -1812,8 +1855,12 @@ function wireEvents() {
 
   document.querySelectorAll('[data-scenario]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      applyDemoData(btn.dataset.scenario, 'Preview mode (sample Lake Washington scenario)');
-      renderAll();
+      if (cachedDemoBuilder) {
+        applyDemoDataSync(btn.dataset.scenario, 'Preview mode (sample Lake Washington scenario)');
+        renderAll();
+      } else {
+        applyDemoData(btn.dataset.scenario, 'Preview mode (sample Lake Washington scenario)').then(renderAll);
+      }
     });
   });
 
@@ -1930,6 +1977,12 @@ function wireEvents() {
   $('heroUnit').textContent = formatUnitLabel(state.unit);
   wireEvents();
   configureCamTimer();
+
+  // Render static/quiver sections once up front so progressive live updates stay lightweight
+  renderGearMatcher();
+  renderCalculator();
+  renderQuiverTable();
+  renderOriginalLinks();
 
   const params = new URLSearchParams(window.location.search);
   const forceDemo = params.get('demo') === '1';

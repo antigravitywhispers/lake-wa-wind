@@ -271,10 +271,9 @@ export async function onRequestGet() {
   const cur = getPacificYearMonth(0);
   const prev = getPacificYearMonth(-1);
 
-  const [metCurrent, profileCurrent, pageInfo] = await Promise.all([
+  const [metCurrent, profileCurrent] = await Promise.all([
     fetchScrapeTable(['met', 'meteorology', 'weather'], cur.year, cur.month),
     fetchScrapeTable(['profile'], cur.year, cur.month),
-    fetchMeteorologyPageCharts(),
   ]);
 
   let metTable = metCurrent;
@@ -290,7 +289,7 @@ export async function onRequestGet() {
   const parsedMet = metTable ? parseMeteorologyTable(metTable) : null;
   const waterSurface = parseSurfaceWaterTemp(profileTable);
 
-  if (!parsedMet && !waterSurface && pageInfo.chartImages.length === 0) {
+  if (!parsedMet && !waterSurface) {
     return jsonResponse(
       {
         ok: false,
@@ -317,8 +316,6 @@ export async function onRequestGet() {
       waterTempF: waterSurface?.tempF ?? null,
       waterTempDepthM: waterSurface?.depthM ?? null,
       waterTempTime: waterSurface?.time ?? null,
-      chartImages: pageInfo.chartImages,
-      note: pageInfo.note,
       fetchedAt: new Date().toISOString(),
     },
     { status: 200, maxAge: 180 }
