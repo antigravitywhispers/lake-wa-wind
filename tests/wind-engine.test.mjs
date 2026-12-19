@@ -80,13 +80,35 @@ test('personal wingfoil (5m, 6m, 8m) and windsurf quiver recommendations (no win
 
   const strong = recommendGear(21, 25);
   assert.equal(strong.wingSize, '5m Wing');
+  assert.equal(strong.wingBoardPick, 'Dragonfly 115L');
   assert.equal(strong.windsurfSail, '6.3 Goya');
-  assert.match(strong.boardPick, /Dragonfly 115L/);
+  assert.match(strong.boardPick, /Shark 130L|Starboard Kode 98L/);
+  assert.doesNotMatch(strong.boardPick, /Dragonfly|Bee/i);
 
   const nuking = recommendGear(25, 30);
   assert.equal(nuking.wingSize, '5m Wing');
   assert.equal(nuking.windsurfSail, '5.6 Sailworks Syncro');
   assert.match(nuking.boardPick, /Starboard Kode 98L/);
+  assert.doesNotMatch(nuking.boardPick, /Dragonfly|Bee/i);
+});
+
+// Invariant: wingfoil boards (Dragonfly 115L & Fanatic Bee 125L) are never recommended for windsurfing.
+test('Bee and Dragonfly are strictly wingfoil boards and never recommended for windsurfing', () => {
+  for (let mph = 4; mph <= 35; mph += 1) {
+    const rec = recommendGear(mph, mph + 4);
+    assert.doesNotMatch(rec.boardPick, /Dragonfly|Bee/i);
+  }
+  for (const sail of QUIVER_SAILS) {
+    const res = findMatchingGear('sail', sail.id);
+    const boardNames = res.groups[2].items.map((i) => i.name);
+    assert.ok(!boardNames.some((n) => /Dragonfly|Bee/i.test(n)), `Sail ${sail.name} matched wingfoil board`);
+  }
+  const df = findMatchingGear('board', 'dragonfly-115');
+  assert.equal(df.groups[0].category, 'wing');
+  assert.ok(df.groups[0].items.some((w) => w.name === '5m Wing'));
+  const bee = findMatchingGear('board', 'bee-125');
+  assert.equal(bee.groups[0].category, 'wing');
+  assert.ok(bee.groups[0].items.some((w) => w.name === '8m Wing'));
 });
 
 test('selectPrimaryReading falls back to nearby live sensor gusts when primary omits gusts', () => {
@@ -228,7 +250,7 @@ test('findMatchingGear returns compatible masts, booms, boards, and sails across
       id: '6.3-goya',
       expectedMast: '430 RDM',
       expectedBoom: 'Skinny 150–200',
-      expectedBoard: 'Dragonfly 115L',
+      expectedBoard: 'Fanatic Shark 130L',
     },
     {
       category: 'sail',
@@ -263,7 +285,9 @@ test('findMatchingGear returns compatible masts, booms, boards, and sails across
   assert.ok(boardMatch.groups[0].items.some((s) => s.name === '8.0 Maui'));
 
   const wingMatch = findMatchingGear('wing', 'wing-6m');
-  assert.ok(wingMatch.groups[0].items.some((s) => s.name === '8.0 Maui'));
+  assert.ok(wingMatch.groups[0].items.some((b) => b.name === 'Dragonfly 115L'));
+  assert.ok(wingMatch.groups[0].items.some((b) => b.name === 'Fanatic Bee 125L'));
+  assert.ok(wingMatch.groups[1].items.some((s) => s.name === '8.0 Maui'));
 });
 
 // Verify multi-station history builder aligns Buoy, SSP, and NOAA series within lookback windows.

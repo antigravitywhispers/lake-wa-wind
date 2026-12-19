@@ -53,16 +53,16 @@ export const QUIVER_SAILS = [
 ];
 
 export const QUIVER_BOARDS = [
-  { id: 'kode-98', name: 'Starboard Kode 98L', volume: 98, role: 'High-wind bump & jump', minSail: 3.2, maxSail: 5.9, idealMinSail: 4.2, idealMaxSail: 5.6 },
-  { id: 'dragonfly-115', name: 'Dragonfly 115L', volume: 115, role: 'Powered freeride', minSail: 4.7, maxSail: 6.5, idealMinSail: 5.2, idealMaxSail: 6.3 },
-  { id: 'bee-125', name: 'Fanatic Bee 125L', volume: 125, role: 'Medium-wind freeride (24 lb)', minSail: 5.2, maxSail: 7.5, idealMinSail: 5.6, idealMaxSail: 7.0 },
-  { id: 'shark-130', name: 'Fanatic Shark 130L', volume: 130, role: 'All-around lake freeride', minSail: 5.9, maxSail: 8.5, idealMinSail: 6.3, idealMaxSail: 8.0 },
-  { id: 'xcite-145', name: 'JP Xcite Ride 145L', volume: 145, role: 'Light-wind freeride (20 lb)', minSail: 6.3, maxSail: 9.0, idealMinSail: 7.0, idealMaxSail: 8.5 },
-  { id: 'vfree-150', name: 'Mistral Vfree 150L', volume: 150, role: 'Light-wind big-sail freeride', minSail: 7.0, maxSail: 9.0, idealMinSail: 7.5, idealMaxSail: 9.0 },
-  { id: 'formula-160', name: 'Formula Board', volume: 160, role: 'Ultra-lightwind 9.0–12.0 planing', minSail: 8.5, maxSail: 12.0, idealMinSail: 9.0, idealMaxSail: 12.0 },
-  { id: 'windsurfer-lt', name: 'Windsurfer LT', volume: 229, role: 'Sub-planing / longboard cruise', minSail: 4.2, maxSail: 9.0, idealMinSail: 5.0, idealMaxSail: 7.0 },
-  { id: 'surf-trainer-190', name: 'Goya Surf Trainer 190L', volume: 190, role: 'Cruising / lightwind', minSail: 3.2, maxSail: 7.0, idealMinSail: 3.7, idealMaxSail: 5.9 },
-  { id: 'lambada-205', name: 'Bic Lambada 205L', volume: 205, role: 'Cruising / lightwind', minSail: 3.2, maxSail: 7.0, idealMinSail: 3.7, idealMaxSail: 5.9 },
+  { id: 'dragonfly-115', name: 'Dragonfly 115L', volume: 115, discipline: 'wingfoil', role: 'Wingfoil · powered & daily driver', wingIds: ['wing-5m', 'wing-6m', 'wing-8m'], idealWingIds: ['wing-5m', 'wing-6m'] },
+  { id: 'bee-125', name: 'Fanatic Bee 125L', volume: 125, discipline: 'wingfoil', role: 'Wingfoil · light-to-medium wind (24 lb)', wingIds: ['wing-5m', 'wing-6m', 'wing-8m'], idealWingIds: ['wing-6m', 'wing-8m'] },
+  { id: 'kode-98', name: 'Starboard Kode 98L', volume: 98, discipline: 'windsurf', role: 'High-wind bump & jump', minSail: 3.2, maxSail: 6.3, idealMinSail: 4.2, idealMaxSail: 5.9 },
+  { id: 'shark-130', name: 'Fanatic Shark 130L', volume: 130, discipline: 'windsurf', role: 'All-around lake freeride', minSail: 5.6, maxSail: 8.5, idealMinSail: 6.3, idealMaxSail: 8.0 },
+  { id: 'xcite-145', name: 'JP Xcite Ride 145L', volume: 145, discipline: 'windsurf', role: 'Light-wind freeride (20 lb)', minSail: 6.3, maxSail: 9.0, idealMinSail: 7.0, idealMaxSail: 8.5 },
+  { id: 'vfree-150', name: 'Mistral Vfree 150L', volume: 150, discipline: 'windsurf', role: 'Light-wind big-sail freeride', minSail: 7.0, maxSail: 9.0, idealMinSail: 7.5, idealMaxSail: 9.0 },
+  { id: 'formula-160', name: 'Formula Board', volume: 160, discipline: 'windsurf', role: 'Ultra-lightwind 9.0–12.0 planing', minSail: 8.5, maxSail: 12.0, idealMinSail: 9.0, idealMaxSail: 12.0 },
+  { id: 'windsurfer-lt', name: 'Windsurfer LT', volume: 229, discipline: 'windsurf', role: 'Sub-planing / longboard cruise', minSail: 4.2, maxSail: 9.0, idealMinSail: 5.0, idealMaxSail: 7.0 },
+  { id: 'surf-trainer-190', name: 'Goya Surf Trainer 190L', volume: 190, discipline: 'windsurf', role: 'Cruising / lightwind', minSail: 3.2, maxSail: 7.0, idealMinSail: 3.7, idealMaxSail: 5.9 },
+  { id: 'lambada-205', name: 'Bic Lambada 205L', volume: 205, discipline: 'windsurf', role: 'Cruising / lightwind', minSail: 3.2, maxSail: 7.0, idealMinSail: 3.7, idealMaxSail: 5.9 },
 ];
 
 export function formatSailSpec(sail) {
@@ -233,6 +233,7 @@ export function recommendGear(windMph, gustMph = null) {
       effectiveMph: null,
       wingSize: '—',
       wingSpec: '',
+      wingBoardPick: '—',
       windsurfSail: '—',
       windsurfSpec: '',
       boardPick: '—',
@@ -248,10 +249,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: false,
       wingSize: 'Wait (< 8 mph)',
       wingSpec: '8m Wing ready at 8+ mph',
+      wingBoardPick: 'Fanatic Bee 125L',
       windsurfSail: 'Windsurfer LT',
       windsurfSpec: `Longboard cruise · or 12.0 Warp in gusts (${formatSailSpec(finSail)})`,
       boardPick: 'Windsurfer LT / Formula',
-      riggingNote: 'Below your 8 mph winging baseline. Longboard cruise on the Windsurfer LT, or wait for 8+ mph gusts to pump the 8m Wing.',
+      riggingNote: 'Below your 8 mph winging baseline. Longboard cruise on the Windsurfer LT, or wait for 8+ mph gusts to pump the 8m Wing on the Fanatic Bee 125L.',
     };
   } else if (eff < 10.5) {
     const finSail = findSail('12.0 Warp Formula');
@@ -259,10 +261,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: true,
       wingSize: '8m Wing',
       wingSpec: '8–12 mph · light-wind lift',
+      wingBoardPick: 'Fanatic Bee 125L',
       windsurfSail: '12.0 Warp / 9.0 Retro',
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 9.0 Retro (Luff 515)`,
       boardPick: 'Formula Board / Windsurfer LT',
-      riggingNote: 'Light-wind 8 mph baseline: pump up onto foil with the 8m Wing, or break out the Formula + 12.0 Warp / 9.0 Retro for windsurfing.',
+      riggingNote: 'Light-wind 8 mph baseline: pump up onto foil with the 8m Wing + Fanatic Bee 125L, or break out the Formula + 12.0 Warp / 9.0 Retro for windsurfing.',
     };
   } else if (eff < 13.0) {
     const finSail = findSail('8.5 Sailworks Retro');
@@ -270,10 +273,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: true,
       wingSize: '8m Wing',
       wingSpec: 'Powered light-wind · alt: 6m in puffs',
+      wingBoardPick: 'Fanatic Bee 125L / Dragonfly 115L',
       windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 9.0 Retro / 8.5 Goya`,
       boardPick: 'JP Xcite 145L / Vfree 150L',
-      riggingNote: 'Powered 8m Wing session (or 6m if puffs stay steady), or planing windsurf on the 8.5 Retro / 9.0 Retro with JP 145L or Formula.',
+      riggingNote: 'Powered 8m Wing session on Bee 125L / Dragonfly 115L (or 6m in puffs), or planing windsurf on the 8.5 Retro / 9.0 Retro with JP 145L or Formula.',
     };
   } else if (eff < 16.5) {
     const finSail = findSail('8.0 Maui');
@@ -281,10 +285,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: true,
       wingSize: '6m Wing',
       wingSpec: '12–18 mph · powered sweet spot',
+      wingBoardPick: 'Dragonfly 115L / Fanatic Bee 125L',
       windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 8.5 Goya Mark`,
       boardPick: 'JP Xcite 145L / Shark 130L',
-      riggingNote: 'Sweet-spot Lake WA conditions: 6m Wing powered up on foil, or blasting windsurf with the 8.0 Maui (460 SDM) on JP 145L / Shark 130L.',
+      riggingNote: 'Sweet-spot Lake WA conditions: 6m Wing on Dragonfly 115L / Bee 125L, or blasting windsurf with the 8.0 Maui (460 SDM) on JP 145L / Shark 130L.',
     };
   } else if (eff < 20.0) {
     const finSail = findSail('7.0 Sailworks');
@@ -292,10 +297,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: true,
       wingSize: '6m Wing',
       wingSpec: 'Lit powered · alt: 5m in gusts',
+      wingBoardPick: 'Dragonfly 115L',
       windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 6.3 Goya`,
-      boardPick: 'Shark 130L / Bee 125L',
-      riggingNote: 'Lit Lake WA session: 6m Wing powered or drop to the 5m Wing in big gusts; windsurf with the 7.0 Sailworks on Shark 130L / Bee 125L.',
+      boardPick: 'Shark 130L / JP Xcite 145L',
+      riggingNote: 'Lit Lake WA session: 6m Wing (or 5m in big gusts) on the Dragonfly 115L; windsurf with the 7.0 Sailworks on Shark 130L / JP Xcite 145L.',
     };
   } else if (eff < 24.0) {
     const finSail = findSail('6.3 Goya');
@@ -303,10 +309,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: true,
       wingSize: '5m Wing',
       wingSpec: '18+ mph · high-power chop',
+      wingBoardPick: 'Dragonfly 115L',
       windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 5.9 Ezzy`,
-      boardPick: 'Dragonfly 115L / Bee 125L',
-      riggingNote: 'High-power Lake WA chop: 5m Wing in its sweet spot, or 6.3 Goya / 5.9 Ezzy (430 RDM) on the Dragonfly 115L.',
+      boardPick: 'Shark 130L / Starboard Kode 98L',
+      riggingNote: 'High-power Lake WA chop: 5m Wing on Dragonfly 115L, or windsurf with the 6.3 Goya / 5.9 Ezzy (430 RDM) on Shark 130L or Starboard Kode 98L.',
     };
   } else if (eff < 28.0) {
     const finSail = findSail('5.6 Sailworks Syncro');
@@ -314,10 +321,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: true,
       wingSize: '5m Wing',
       wingSpec: 'Fully lit · watch gusts',
+      wingBoardPick: 'Dragonfly 115L',
       windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 5.2 Aerotech`,
-      boardPick: 'Starboard Kode 98L / Dragonfly 115L',
-      riggingNote: 'Strong gusty bump & jump: 5m Wing fully lit, or 5.6 Syncro / 5.2 Aerotech on the Starboard Kode 98L.',
+      boardPick: 'Starboard Kode 98L',
+      riggingNote: 'Strong gusty bump & jump: 5m Wing + Dragonfly 115L fully lit, or windsurf with the 5.6 Syncro / 5.2 Aerotech on the Starboard Kode 98L.',
     };
   } else {
     const finSail = findSail('4.7 Neil Pryde');
@@ -325,10 +333,11 @@ export function recommendGear(windMph, gustMph = null) {
       foilable: true,
       wingSize: '5m Wing (Top End)',
       wingSpec: 'Overpowered on 5m · steep fetch chop',
+      wingBoardPick: 'Dragonfly 115L',
       windsurfSail: finSail.name,
       windsurfSpec: `${formatSailSpec(finSail)} · alt: 4.2 Vfree`,
       boardPick: 'Starboard Kode 98L',
-      riggingNote: 'Nuking Lake WA storm wind: top end of the 5m Wing, or 4.7 Neil Pryde / 4.2 Vfree on Starboard Kode 98L.',
+      riggingNote: 'Nuking Lake WA storm wind: top end of the 5m Wing + Dragonfly 115L, or windsurf with the 4.7 Neil Pryde / 4.2 Vfree on Starboard Kode 98L.',
     };
   }
 
@@ -766,8 +775,27 @@ function uniqueById(list) {
 }
 
 function matchBoardsForSailSize(size) {
-  const matched = QUIVER_BOARDS.filter((b) => size >= b.minSail && size <= b.maxSail).map((b) => {
+  const matched = QUIVER_BOARDS.filter(
+    (b) => b.discipline === 'windsurf' && size >= b.minSail && size <= b.maxSail
+  ).map((b) => {
     const isIdeal = size >= b.idealMinSail && size <= b.idealMaxSail;
+    return {
+      id: b.id,
+      name: b.name,
+      detail: `${b.volume}L · ${b.role}`,
+      badge: isIdeal ? 'Ideal' : 'Compatible',
+      isIdeal,
+    };
+  });
+  matched.sort((a, b) => Number(b.isIdeal) - Number(a.isIdeal));
+  return matched;
+}
+
+function matchWingfoilBoardsForWing(wingId) {
+  const matched = QUIVER_BOARDS.filter(
+    (b) => b.discipline === 'wingfoil' && (b.wingIds || []).includes(wingId)
+  ).map((b) => {
+    const isIdeal = (b.idealWingIds || []).includes(wingId);
     return {
       id: b.id,
       name: b.name,
@@ -888,6 +916,33 @@ export function findMatchingGear(category, itemId) {
 
   if (category === 'board') {
     const board = QUIVER_BOARDS.find((b) => b.id === itemId || b.name === itemId) || QUIVER_BOARDS[0];
+    if (board.discipline === 'wingfoil') {
+      const wings = QUIVER_WINGS.filter((w) => (board.wingIds || []).includes(w.id))
+        .map((w) => ({
+          id: w.id,
+          name: w.name,
+          detail: `${w.windRangeMph} · ${w.role}`,
+          badge: (board.idealWingIds || []).includes(w.id) ? 'Ideal' : 'Compatible',
+          isIdeal: (board.idealWingIds || []).includes(w.id),
+        }))
+        .sort((a, b) => Number(b.isIdeal) - Number(a.isIdeal));
+      return {
+        category: 'board',
+        selected: {
+          id: board.id,
+          name: board.name,
+          subtitle: `${board.volume}L Wingfoil Board · ${board.role} (Not for windsurfing)`,
+        },
+        groups: [
+          {
+            title: `Compatible Wings (${wings.length})`,
+            category: 'wing',
+            items: wings,
+          },
+        ],
+      };
+    }
+
     const sails = QUIVER_SAILS.filter((s) => s.size >= board.minSail && s.size <= board.maxSail)
       .map((s) => {
         const isIdeal = s.size >= board.idealMinSail && s.size <= board.idealMaxSail;
@@ -915,7 +970,7 @@ export function findMatchingGear(category, itemId) {
       selected: {
         id: board.id,
         name: board.name,
-        subtitle: `${board.volume}L · ${board.role} · Ideal sails ${board.idealMinSail}–${board.idealMaxSail} m²`,
+        subtitle: `${board.volume}L Windsurf Board · ${board.role} · Ideal sails ${board.idealMinSail}–${board.idealMaxSail} m²`,
       },
       groups: [
         {
@@ -936,6 +991,7 @@ export function findMatchingGear(category, itemId) {
 
   // Wing category
   const wing = QUIVER_WINGS.find((w) => w.id === itemId || w.name === itemId) || QUIVER_WINGS[1];
+  const wingBoards = matchWingfoilBoardsForWing(wing.id);
   const compSails = QUIVER_SAILS.filter(
     (s) => s.size >= wing.comparableSailMin && s.size <= wing.comparableSailMax
   );
@@ -948,6 +1004,11 @@ export function findMatchingGear(category, itemId) {
       subtitle: `${wing.windRangeMph} · ${wing.role}`,
     },
     groups: [
+      {
+        title: 'Compatible Wingfoil Boards',
+        category: 'board',
+        items: wingBoards,
+      },
       {
         title: 'Equivalent Windsurf Sails (Same Wind Range)',
         category: 'sail',

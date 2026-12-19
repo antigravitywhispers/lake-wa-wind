@@ -357,6 +357,9 @@ function renderHeroAndStations() {
 
   $('gearWing').textContent = gear.wingSize;
   $('gearWingSpec').textContent = gear.wingSpec || '5m / 6m / 8m quiver';
+  if ($('gearWingBoardPick')) {
+    $('gearWingBoardPick').textContent = gear.wingBoardPick ? `Board: ${gear.wingBoardPick}` : '';
+  }
   $('gearWindsurf').textContent = gear.windsurfSail;
   $('gearWindsurfSpec').textContent = gear.windsurfSpec || '185 lb · powered';
   $('gearBoardPick').textContent = `Board: ${gear.boardPick}`;
@@ -1564,6 +1567,9 @@ function renderCalculator() {
   const rec = recommendGear(windMph, gustMph);
   $('calcWing').textContent = rec.wingSize;
   $('calcWingSpec').textContent = rec.wingSpec || '5m / 6m / 8m quiver';
+  if ($('calcWingBoardPick')) {
+    $('calcWingBoardPick').textContent = rec.wingBoardPick ? `Board: ${rec.wingBoardPick}` : '';
+  }
   $('calcWindsurf').textContent = rec.windsurfSail;
   $('calcWindsurfSpec').textContent = rec.windsurfSpec || 'Sail & rigging specs';
   $('calcBoardPick').textContent = `Board: ${rec.boardPick}`;
@@ -1597,13 +1603,18 @@ function renderQuiverTable() {
     (b) => `<strong>${escapeHtml(b.name)}</strong> (${escapeHtml(b.notes)})`
   ).join(' · ');
 
-  const boardsList = QUIVER_BOARDS.map(
-    (b) => `<strong>${escapeHtml(b.name)}</strong> (${escapeHtml(b.role)})`
-  ).join(' · ');
+  const wingBoardsList = QUIVER_BOARDS.filter((b) => b.discipline === 'wingfoil')
+    .map((b) => `<strong>${escapeHtml(b.name)}</strong> (${escapeHtml(b.role)})`)
+    .join(' · ');
+
+  const windsurfBoardsList = QUIVER_BOARDS.filter((b) => b.discipline === 'windsurf')
+    .map((b) => `<strong>${escapeHtml(b.name)}</strong> (${escapeHtml(b.role)})`)
+    .join(' · ');
 
   wrap.innerHTML = `
     <div style="padding:10px 12px;font-size:0.78rem;color:var(--ink-secondary);border-bottom:1px solid var(--border);line-height:1.5;">
-      <strong>Wingfoil Quiver:</strong> ${wingsList}
+      <div><strong>Wingfoil Quiver:</strong> ${wingsList}</div>
+      <div style="margin-top:4px;"><strong>Wingfoil Boards:</strong> ${wingBoardsList}</div>
     </div>
     <table class="model-table">
       <thead>
@@ -1620,7 +1631,7 @@ function renderQuiverTable() {
     <div style="padding:10px 12px;font-size:0.75rem;color:var(--ink-secondary);border-top:1px solid var(--border);line-height:1.55;">
       <div><strong>Masts:</strong> ${mastsList}</div>
       <div style="margin-top:6px;"><strong>Booms:</strong> ${boomsList}</div>
-      <div style="margin-top:6px;"><strong>Windsurf Boards:</strong> ${boardsList}</div>
+      <div style="margin-top:6px;"><strong>Windsurf Boards:</strong> ${windsurfBoardsList}</div>
     </div>
   `;
 
