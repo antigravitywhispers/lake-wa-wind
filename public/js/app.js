@@ -1222,7 +1222,8 @@ function renderSspForecastEmbed() {
   if (!card || !frame) return;
   if (embedUrl) {
     card.classList.remove('hidden');
-    if (frame.src !== embedUrl) {
+    // Lazy-load external SailFlow iframe only when user opens Forecast tab (keeps initial Now load instant)
+    if (state.tab === 'forecast' && frame.src !== embedUrl) {
       frame.src = embedUrl;
     }
   } else {
@@ -1750,6 +1751,9 @@ function setTab(tabName) {
   document.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
+  if (tabName === 'forecast') {
+    renderSspForecastEmbed();
+  }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
