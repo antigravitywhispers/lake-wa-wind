@@ -268,7 +268,7 @@ async function resolveWebcamIoBestView(webcam, webcamIo) {
           ...webcam,
           type: 'image',
           url: imgUrl,
-          proxyUrl: '/api/cam-proxy?id=ssp',
+          proxyUrl: `/api/cam-proxy?id=ssp&e=${encodeURIComponent(webcamIo.embedId)}`,
           widgetUrl: webcam.url,
           timelapseUrl: `https://webcam.io/webcams/${webcamIo.embedId}`,
         };

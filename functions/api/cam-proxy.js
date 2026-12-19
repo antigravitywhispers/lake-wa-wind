@@ -134,14 +134,21 @@ export async function onRequestGet(context) {
   }
 
   if (id === 'ssp') {
+    const rawEmbed = (url.searchParams.get('e') || '').trim();
+    const validEmbed = /^[A-Za-z0-9_-]{4,20}$/.test(rawEmbed) ? rawEmbed : null;
     const usedCache = Boolean(sspUrlCache);
-    const candidates = await discoverSspImageUrls();
+    const candidates = validEmbed
+      ? [
+          `https://assets1.webcam.io/w/${validEmbed}/latest_hd.jpg`,
+          `https://assets1.webcam.io/w/${validEmbed}/latest.jpg`,
+        ]
+      : await discoverSspImageUrls();
     let img = null;
     for (const candidateUrl of candidates) {
       img = await fetchImage(candidateUrl, 'https://www.sailsandpoint.org/');
       if (img) break;
     }
-    if (!img && usedCache) {
+    if (!img && (usedCache || validEmbed)) {
       const freshCandidates = await discoverSspImageUrls({ forceRefresh: true });
       for (const candidateUrl of freshCandidates) {
         img = await fetchImage(candidateUrl, 'https://www.sailsandpoint.org/');
