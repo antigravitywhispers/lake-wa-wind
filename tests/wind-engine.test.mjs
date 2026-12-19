@@ -18,6 +18,9 @@ import {
   findMatchingGear,
   buildHistoricalStationSeries,
   findClosestHistoryPoint,
+  buildFeedCachePayload,
+  readFreshFeedCache,
+  LIVE_CACHE_TTL_MS,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_MASTS,
@@ -393,4 +396,29 @@ test('parseMeteorologyTable extracts ISO timestamps from King County DataScrape 
   assert.equal(parsed.latest.rawTime, '12/15/2026 9:02:00 PM');
   assert.equal(parsed.latest.time, '2026-12-16T05:02:00.000Z');
   assert.ok(parsed.latest.windMph > 6 && parsed.latest.windMph < 8);
+});
+
+// Verify 30-minute TTL feed cache hydrates fresh snapshots, drops mismatched forecast spots, and rejects >30m stale data.
+test('readFreshFeedCache enforces 30-minute TTL and spot matching', () => {
+  const savedAt = Date.parse('2026-12-19T19:00:00Z');
+  const demo = buildDemoBundle('southerly');
+  const raw = buildFeedCachePayload({ data: demo, spot: 'central', savedAtMs: savedAt });
+
+  const cases = [
+    { ageMin: 0, spot: 'central', expectHit: true, expectForecast: true },
+    { ageMin: 15, spot: 'central', expectHit: true, expectForecast: true },
+    { ageMin: 30, spot: 'central', expectHit: true, expectForecast: true },
+    { ageMin: 10, spot: 'north', expectHit: true, expectForecast: false },
+    { ageMin: 31, spot: 'central', expectHit: false, expectForecast: false },
+    { ageMin: 120, spot: 'central', expectHit: false, expectForecast: false },
+  ];
+  for (const tc of cases) {
+    const out = readFreshFeedCache(raw, tc.spot, savedAt + tc.ageMin * 60_000, LIVE_CACHE_TTL_MS);
+    assert.equal(Boolean(out), tc.expectHit, `ageMin=${tc.ageMin}`);
+    if (tc.expectHit) {
+      assert.equal(Boolean(out.data.forecast), tc.expectForecast);
+      assert.ok(out.data.ssp?.ok);
+    }
+  }
+  assert.equal(readFreshFeedCache('{invalid json', 'central', savedAt), null);
 });

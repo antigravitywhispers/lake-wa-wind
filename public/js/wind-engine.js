@@ -1182,3 +1182,62 @@ export function findClosestHistoryPoint(points = [], targetTs, maxGapMs = 50 * 6
   }
   return bestDiff <= maxGapMs ? best : null;
 }
+
+export const LIVE_CACHE_TTL_MS = 30 * 60 * 1000;
+export const LIVE_CACHE_VERSION = 1;
+
+/**
+ * Serialize live feed data for short-TTL client-side caching (instant first paint while refreshing).
+ */
+export function buildFeedCachePayload({ data, spot = 'central', savedAtMs = Date.now() }) {
+  return JSON.stringify({
+    version: LIVE_CACHE_VERSION,
+    savedAtMs,
+    spot,
+    data: {
+      buoy: data?.buoy?.ok ? data.buoy : null,
+      ssp: data?.ssp?.ok ? data.ssp : null,
+      wsdot: data?.wsdot?.ok ? data.wsdot : null,
+      stations: data?.stations?.ok ? data.stations : null,
+      forecast: data?.forecast?.ok ? data.forecast : null,
+    },
+  });
+}
+
+/**
+ * Parse and validate cached live feed data; returns null if missing, corrupt, or older than 30 minutes.
+ */
+export function readFreshFeedCache(rawJson, spot = 'central', nowMs = Date.now(), ttlMs = LIVE_CACHE_TTL_MS) {
+  if (!rawJson || typeof rawJson !== 'string') return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || parsed.version !== LIVE_CACHE_VERSION || !parsed.data) return null;
+  const savedAtMs = Number(parsed.savedAtMs);
+  if (!Number.isFinite(savedAtMs)) return null;
+
+  const ageMs = Math.max(0, nowMs - savedAtMs);
+  if (ageMs > ttlMs) return null;
+
+  const d = parsed.data;
+  const forecastMatchesSpot = parsed.spot === spot;
+  const data = {
+    buoy: d.buoy?.ok ? d.buoy : null,
+    ssp: d.ssp?.ok ? d.ssp : null,
+    wsdot: d.wsdot?.ok ? d.wsdot : null,
+    stations: d.stations?.ok ? d.stations : null,
+    forecast: forecastMatchesSpot && d.forecast?.ok ? d.forecast : null,
+  };
+  const hasAny = Boolean(data.buoy || data.ssp || data.wsdot || data.stations || data.forecast);
+  if (!hasAny) return null;
+
+  return {
+    data,
+    savedAtMs,
+    ageMs,
+    ageMinutes: Math.floor(ageMs / 60_000),
+  };
+}

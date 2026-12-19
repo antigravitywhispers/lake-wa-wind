@@ -15,6 +15,8 @@ import {
   findMatchingGear,
   buildHistoricalStationSeries,
   findClosestHistoryPoint,
+  buildFeedCachePayload,
+  readFreshFeedCache,
   QUIVER_WINGS,
   QUIVER_SAILS,
   QUIVER_MASTS,
@@ -57,6 +59,7 @@ const ORIGINAL_LINKS = [
 ];
 
 const VALID_UNITS = new Set(['mph', 'kph', 'kt']);
+const LIVE_CACHE_KEY = 'lww_live_cache_v1';
 const savedUnit = localStorage.getItem('lww_unit');
 
 const state = {
@@ -151,12 +154,47 @@ async function fetchJsonSafe(url, timeoutMs = 8000) {
   }
 }
 
+function loadLiveCache(spotKey) {
+  try {
+    const raw = localStorage.getItem(LIVE_CACHE_KEY);
+    if (!raw) return null;
+    const hit = readFreshFeedCache(raw, spotKey);
+    if (!hit) {
+      // Purge expired (>30m) or invalid cache so very stale data is never shown
+      localStorage.removeItem(LIVE_CACHE_KEY);
+      return null;
+    }
+    return hit;
+  } catch {
+    return null;
+  }
+}
+
+function saveLiveCache(data, spotKey) {
+  try {
+    const payload = buildFeedCachePayload({ data, spot: spotKey, savedAtMs: Date.now() });
+    localStorage.setItem(LIVE_CACHE_KEY, payload);
+  } catch {
+    // Ignore storage quota / private-browsing errors
+  }
+}
+
+async function fetchJsonWithRetry(url, timeoutMs = 10000, retries = 0) {
+  for (let i = 0; i <= retries; i++) {
+    const res = await fetchJsonSafe(url, timeoutMs);
+    if (res?.ok) return res;
+  }
+  return null;
+}
+
 /* ---------- Data Loading ---------- */
 
+let activeLoadSeq = 0;
+
 async function loadAllData({ forceDemo = false } = {}) {
+  const seq = ++activeLoadSeq;
   const refreshBtn = $('refreshBtn');
   refreshBtn.classList.add('spinning');
-  $('statusText').textContent = 'Updating live feeds…';
 
   if (forceDemo) {
     applyDemoData(state.demoScenario, 'Preview mode (sample Lake Washington scenario)');
@@ -166,27 +204,74 @@ async function loadAllData({ forceDemo = false } = {}) {
     return;
   }
 
-  const [buoy, ssp, wsdot, stations, forecast] = await Promise.all([
-    fetchJsonSafe('/api/buoy'),
-    fetchJsonSafe('/api/ssp'),
-    fetchJsonSafe('/api/wsdot'),
-    fetchJsonSafe('/api/stations'),
-    fetchJsonSafe(`/api/forecast?spot=${encodeURIComponent(state.spot)}`),
-  ]);
+  // 1. Instant paint from short-TTL (<= 30m) cache if fresh; never show >30m stale data
+  const cached = loadLiveCache(state.spot);
+  if (cached) {
+    state.isDemo = false;
+    state.data = { ...cached.data };
+    $('demoBanner').classList.add('hidden');
+    $('statusDot').className = 'status-dot';
+    const ageLbl = cached.ageMinutes < 1 ? 'just now' : `${cached.ageMinutes}m ago`;
+    $('statusText').textContent = `Cached (${ageLbl}) · Updating…`;
+    state.camCacheBust = Date.now();
+    renderAll();
+  } else {
+    $('statusText').textContent = 'Loading live feeds…';
+  }
 
-  const anyLive = Boolean(buoy?.ok || ssp?.ok || wsdot?.ok || stations?.ok || forecast?.ok);
+  // 2. Fetch all live feeds in parallel and paint progressively as each responds
+  const endpoints = [
+    { key: 'ssp', url: '/api/ssp', timeout: 14000, retries: 1 },
+    { key: 'buoy', url: '/api/buoy', timeout: 11000, retries: 0 },
+    { key: 'wsdot', url: '/api/wsdot', timeout: 9000, retries: 0 },
+    { key: 'stations', url: '/api/stations', timeout: 9000, retries: 0 },
+    { key: 'forecast', url: `/api/forecast?spot=${encodeURIComponent(state.spot)}`, timeout: 9000, retries: 0 },
+  ];
 
-  if (!anyLive) {
+  let anyLive = false;
+  const liveResults = {};
+
+  await Promise.all(
+    endpoints.map(async (ep) => {
+      const res = await fetchJsonWithRetry(ep.url, ep.timeout, ep.retries);
+      if (seq !== activeLoadSeq) return;
+      if (res?.ok) {
+        anyLive = true;
+        liveResults[ep.key] = res;
+        state.isDemo = false;
+        state.data[ep.key] = res;
+        $('demoBanner').classList.add('hidden');
+        $('statusDot').className = 'status-dot';
+        $('statusText').textContent = `Updating live feeds…`;
+        state.camCacheBust = Date.now();
+        renderAll();
+      }
+    })
+  );
+
+  if (seq !== activeLoadSeq) return;
+
+  if (anyLive) {
+    state.isDemo = false;
+    // Keep any fresh (<30m) cached feed only when a single upstream transiently failed
+    for (const ep of endpoints) {
+      if (!liveResults[ep.key] && !(cached && cached.data[ep.key]?.ok)) {
+        state.data[ep.key] = null;
+      }
+    }
+    saveLiveCache(state.data, state.spot);
+    $('demoBanner').classList.add('hidden');
+    $('statusDot').className = 'status-dot';
+    $('statusText').textContent = `Live · ${formatLocalTime(new Date().toISOString())}`;
+  } else if (cached) {
+    const ageLbl = cached.ageMinutes < 1 ? 'just now' : `${cached.ageMinutes}m ago`;
+    $('statusDot').className = 'status-dot demo';
+    $('statusText').textContent = `Cached (${ageLbl}) · Refresh failed`;
+  } else {
     applyDemoData(
       state.demoScenario,
       'Live feeds unreachable from this network — showing sample Lake WA scenario'
     );
-  } else {
-    state.isDemo = false;
-    state.data = { buoy, ssp, wsdot, stations, forecast };
-    $('demoBanner').classList.add('hidden');
-    $('statusDot').className = 'status-dot';
-    $('statusText').textContent = `Live · ${formatLocalTime(new Date().toISOString())}`;
   }
 
   state.camCacheBust = Date.now();
@@ -207,10 +292,11 @@ async function loadForecastSpot(spotKey) {
     return;
   }
 
-  const forecast = await fetchJsonSafe(`/api/forecast?spot=${encodeURIComponent(spotKey)}`);
+  const forecast = await fetchJsonSafe(`/api/forecast?spot=${encodeURIComponent(spotKey)}`, 9000);
   if (forecast?.ok) {
     state.data.forecast = forecast;
     state.selectedHourIdx = 0;
+    saveLiveCache(state.data, state.spot);
     renderForecast();
   }
 }

@@ -406,10 +406,6 @@ async function discoverSspConfig() {
     const fallbackParsed = parseSspConditionsFallback(html);
     let { webcam, webcamIo, hasDirectEmbed, followSspPageUrl, forecastEmbed } = extractSspEmbeds(html);
 
-    if (webcamIo) {
-      webcam = await resolveWebcamIoBestView(webcam, webcamIo);
-    }
-
     // If WEBCAM LIVE FEED links to a separate sailsandpoint.org page, follow 1 hop
     if (!hasDirectEmbed && followSspPageUrl) {
       try {
@@ -418,9 +414,8 @@ async function discoverSspConfig() {
           const subHtml = await subRes.text();
           const sub = extractSspEmbeds(subHtml);
           if (sub.hasDirectEmbed) {
-            webcam = sub.webcamIo
-              ? await resolveWebcamIoBestView(sub.webcam, sub.webcamIo)
-              : { ...sub.webcam, pageUrl: followSspPageUrl };
+            webcam = { ...sub.webcam, pageUrl: followSspPageUrl };
+            webcamIo = sub.webcamIo || webcamIo;
           }
           if (!forecastEmbed && sub.forecastEmbed) {
             forecastEmbed = sub.forecastEmbed;
@@ -435,6 +430,8 @@ async function discoverSspConfig() {
       pwsUrl,
       fallbackParsed,
       webcam,
+      webcamIo,
+      webcamResolved: false,
       forecastEmbed,
       cachedAt: now,
     };
@@ -452,11 +449,19 @@ export async function onRequestGet() {
   try {
     const cfg = await discoverSspConfig();
 
-    // Fetch live KWASEATT232 current + 1-day history in parallel
-    const [pwsWeather, pwsHistory] = await Promise.all([
+    // Fetch live KWASEATT232 current + 1-day history in parallel with one-time webcam.io snapshot probe
+    const [pwsWeather, pwsHistory, resolvedWebcam] = await Promise.all([
       fetchSspPwsWeather(cfg.pwsUrl),
       fetchSspPwsHistory(cfg.pwsUrl),
+      !cfg.webcamResolved && cfg.webcamIo
+        ? resolveWebcamIoBestView(cfg.webcam, cfg.webcamIo)
+        : Promise.resolve(cfg.webcam),
     ]);
+
+    if (!cfg.webcamResolved && cfg.webcamIo) {
+      cfg.webcam = resolvedWebcam;
+      cfg.webcamResolved = true;
+    }
 
     const conditions = pwsWeather || cfg.fallbackParsed || {};
 
