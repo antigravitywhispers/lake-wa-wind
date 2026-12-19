@@ -132,22 +132,23 @@ export function buildDemoBundle(scenario = 'southerly') {
     ssp: {
       ok: true,
       source: 'Sail Sand Point',
-      stationId: 'SSP',
+      stationId: 'KWASEATT232',
       name: 'Sail Sand Point (Magnuson Park)',
       sourceUrl: 'https://www.sailsandpoint.org/current-conditions/',
-      windMph: Math.max(2, Math.round((baseWind - 1.6) * 10) / 10),
-      gustMph: Math.max(4, Math.round((baseGust - 1.2) * 10) / 10),
-      dirDeg: (baseDir + 8) % 360,
-      dirCardinal: isLight ? 'N' : 'S',
-      airTempF: 48,
-      history: makeStationHistory(12, 30, -1.5, -0.8, -0.6, 0.25),
+      windMph: baseWind,
+      gustMph: baseGust,
+      dirDeg: baseDir,
+      dirCardinal: baseCardinal,
+      airTempF: 49,
+      timestamp: new Date(now - 3 * 60_000).toISOString(),
+      history: makeStationHistory(12, 30, 0, 0, -0.4, 0.15),
       webcam: {
         type: 'image',
         url: buildDemoCamDataUri(
           'Sail Sand Point · Magnuson Park Dock',
           'Looking East across Lake Washington',
-          Math.max(2, Math.round((baseWind - 1.6) * 10) / 10),
-          isLight ? 'N' : 'S'
+          baseWind,
+          baseCardinal
         ),
         pageUrl: 'https://www.sailsandpoint.org/current-conditions/',
       },

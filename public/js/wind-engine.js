@@ -413,32 +413,16 @@ export function recommendWetsuit(waterTempF) {
 
 /**
  * Choose the best primary live wind reading for Lake Washington from available stations.
- * Prioritizes on-water / shoreline sensors: Buoy -> Sail Sand Point -> SR-520/I-90 Bridge -> KRNT.
- * If the primary sensor omits gusts (common on buoy 15-min means or light METARs), falls back
- * to the highest-priority nearby live sensor that reports gusts and records gustSource.
+ * Prioritizes fresh on-water/shoreline sensors: Sail Sand Point (KWASEATT232) -> SR-520/I-90 Bridge -> Lake WA Buoy -> KRNT.
+ * Non-stale readings are preferred over expired/stale readings so the hero card stays current.
+ * If the primary sensor omits gusts, falls back to the highest-priority nearby sensor whose gusts >= primary wind.
  */
-export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStations = [] }) {
+export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStations = [], nowMs = Date.now() }) {
   const candidates = [];
-
-  if (buoy?.ok && buoy.latest?.windMph != null) {
-    candidates.push({
-      priority: 1,
-      sourceType: 'buoy',
-      name: 'Lake WA Buoy (Mid-Lake)',
-      shortName: 'Lake Buoy',
-      windMph: buoy.latest.windMph,
-      gustMph: buoy.latest.gustMph ?? null,
-      dirDeg: buoy.latest.dirDeg ?? null,
-      dirCardinal: buoy.latest.dirCardinal || degToCardinal(buoy.latest.dirDeg),
-      airTempF: buoy.latest.airTempF ?? null,
-      waterTempF: buoy.waterTempF ?? null,
-      timestamp: buoy.latest.time || buoy.fetchedAt,
-    });
-  }
 
   if (ssp?.ok && ssp.windMph != null) {
     candidates.push({
-      priority: 2,
+      priority: 1,
       sourceType: 'ssp',
       name: 'Sail Sand Point',
       shortName: 'SSP',
@@ -455,7 +439,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
   const bridge = wsdotStations.find((s) => s.isBridge && s.windMph != null);
   if (bridge) {
     candidates.push({
-      priority: 3,
+      priority: 2,
       sourceType: 'wsdot',
       name: bridge.name,
       shortName: /520/i.test(bridge.name) ? 'SR-520' : /90/i.test(bridge.name) ? 'I-90' : 'Bridge',
@@ -466,6 +450,22 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
       airTempF: bridge.airTempF ?? null,
       waterTempF: buoy?.waterTempF ?? null,
       timestamp: bridge.timestamp,
+    });
+  }
+
+  if (buoy?.ok && buoy.latest?.windMph != null) {
+    candidates.push({
+      priority: 3,
+      sourceType: 'buoy',
+      name: 'Lake WA Buoy (Mid-Lake)',
+      shortName: 'Lake Buoy',
+      windMph: buoy.latest.windMph,
+      gustMph: buoy.latest.gustMph ?? null,
+      dirDeg: buoy.latest.dirDeg ?? null,
+      dirCardinal: buoy.latest.dirCardinal || degToCardinal(buoy.latest.dirDeg),
+      airTempF: buoy.latest.airTempF ?? null,
+      waterTempF: buoy.waterTempF ?? null,
+      timestamp: buoy.latest.time || buoy.fetchedAt,
     });
   }
 
@@ -487,11 +487,17 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
     });
   }
 
-  candidates.sort((a, b) => a.priority - b.priority);
+  // Prefer fresh/non-stale readings first, then priority order (SSP -> Bridge -> Buoy -> NOAA)
+  candidates.sort((a, b) => {
+    const aStale = assessReadingFreshness(a.timestamp, a.sourceType, nowMs).isStale ? 1 : 0;
+    const bStale = assessReadingFreshness(b.timestamp, b.sourceType, nowMs).isStale ? 1 : 0;
+    if (aStale !== bStale) return aStale - bStale;
+    return a.priority - b.priority;
+  });
   const primary = candidates[0] || null;
   if (!primary) return null;
 
-  // Fill in gusts from nearest nearby live sensor if primary sensor omits gust data
+  // Fill in gusts from nearest nearby live sensor if primary omits gust data (never borrow a gust < sustained wind)
   if (primary.gustMph == null) {
     const gustPool = [
       ...candidates.slice(1).map((c) => ({ gustMph: c.gustMph, label: c.shortName })),
@@ -504,9 +510,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
         label: s.id === 'NOAA-9447130' ? 'Elliott Bay' : s.id,
       })),
     ];
-    const donor =
-      gustPool.find((g) => g.gustMph != null && g.gustMph >= primary.windMph) ||
-      gustPool.find((g) => g.gustMph != null);
+    const donor = gustPool.find((g) => g.gustMph != null && g.gustMph >= primary.windMph);
     if (donor) {
       primary.gustMph = donor.gustMph;
       primary.gustSource = donor.label;

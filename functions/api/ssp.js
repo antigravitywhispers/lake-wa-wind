@@ -375,24 +375,40 @@ function parseSspConditionsFallback(html) {
   };
 }
 
-export async function onRequestGet() {
-  try {
-    const res = await fetchWithTimeout(SSP_URL, {}, 8000);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+// Volatile isolate cache for dynamically discovered SSP endpoints (avoids WordPress 502s/latency)
+const DISCOVERY_TTL_MS = 30 * 60_000;
+const DISCOVERY_FALLBACK_TTL_MS = 6 * 3600_000;
+let sspDiscoveryCache = null;
+
+async function fetchSspPageWithRetry() {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchWithTimeout(SSP_URL, {}, 9500);
+      if (res.ok) return await res.text();
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
     }
-    const html = await res.text();
+  }
+  throw lastErr || new Error('SSP page unreachable');
+}
+
+async function discoverSspConfig() {
+  const now = Date.now();
+  if (sspDiscoveryCache && now - sspDiscoveryCache.cachedAt < DISCOVERY_TTL_MS) {
+    return sspDiscoveryCache;
+  }
+
+  try {
+    const html = await fetchSspPageWithRetry();
     const pwsUrl = extractSspPwsUrl(html);
     const fallbackParsed = parseSspConditionsFallback(html);
     let { webcam, webcamIo, hasDirectEmbed, followSspPageUrl, forecastEmbed } = extractSspEmbeds(html);
 
-    // Fetch live KWASEATT232 current + 1-day history & probe webcam.io snapshot in parallel
-    const [pwsWeather, pwsHistory, resolvedWebcam] = await Promise.all([
-      fetchSspPwsWeather(pwsUrl),
-      fetchSspPwsHistory(pwsUrl),
-      webcamIo ? resolveWebcamIoBestView(webcam, webcamIo) : Promise.resolve(webcam),
-    ]);
-    webcam = resolvedWebcam;
+    if (webcamIo) {
+      webcam = await resolveWebcamIoBestView(webcam, webcamIo);
+    }
 
     // If WEBCAM LIVE FEED links to a separate sailsandpoint.org page, follow 1 hop
     if (!hasDirectEmbed && followSspPageUrl) {
@@ -415,7 +431,34 @@ export async function onRequestGet() {
       }
     }
 
-    const conditions = pwsWeather || fallbackParsed;
+    sspDiscoveryCache = {
+      pwsUrl,
+      fallbackParsed,
+      webcam,
+      forecastEmbed,
+      cachedAt: now,
+    };
+    return sspDiscoveryCache;
+  } catch (err) {
+    // If sailsandpoint.org WordPress briefly 502s, reuse cached dynamic PWS URL to keep live wind flowing
+    if (sspDiscoveryCache && now - sspDiscoveryCache.cachedAt < DISCOVERY_FALLBACK_TTL_MS) {
+      return sspDiscoveryCache;
+    }
+    throw err;
+  }
+}
+
+export async function onRequestGet() {
+  try {
+    const cfg = await discoverSspConfig();
+
+    // Fetch live KWASEATT232 current + 1-day history in parallel
+    const [pwsWeather, pwsHistory] = await Promise.all([
+      fetchSspPwsWeather(cfg.pwsUrl),
+      fetchSspPwsHistory(cfg.pwsUrl),
+    ]);
+
+    const conditions = pwsWeather || cfg.fallbackParsed || {};
 
     return jsonResponse(
       {
@@ -433,8 +476,8 @@ export async function onRequestGet() {
         dirDeg: conditions.dirDeg ?? null,
         timestamp: pwsWeather?.timestamp || new Date().toISOString(),
         history: pwsHistory,
-        webcam,
-        forecastEmbed,
+        webcam: cfg.webcam,
+        forecastEmbed: cfg.forecastEmbed,
         fetchedAt: new Date().toISOString(),
       },
       { status: 200, maxAge: 120 }

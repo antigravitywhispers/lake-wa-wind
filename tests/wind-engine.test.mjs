@@ -111,28 +111,81 @@ test('Bee and Dragonfly are strictly wingfoil boards and never recommended for w
   assert.ok(bee.groups[0].items.some((w) => w.name === '8m Wing'));
 });
 
-test('selectPrimaryReading falls back to nearby live sensor gusts when primary omits gusts', () => {
-  const reading = selectPrimaryReading({
+// Verify selectPrimaryReading prioritizes fresh SSP over Buoy/Bridge, prefers fresh over stale, and borrows gusts >= wind.
+test('selectPrimaryReading prioritizes fresh Sail Sand Point and falls back cleanly when stale or missing gusts', () => {
+  const now = Date.parse('2026-12-15T12:00:00Z');
+  const freshTs = new Date(now - 4 * 60_000).toISOString();
+  const staleTs = new Date(now - 90 * 60_000).toISOString();
+
+  // 1. Fresh SSP wins over fresh Buoy while retaining Buoy water temperature
+  const sspWins = selectPrimaryReading({
     buoy: {
       ok: true,
-      latest: { windMph: 11.2, gustMph: null, dirDeg: 185, dirCardinal: 'S', airTempF: 48, time: '2026-12-15T11:00:00Z' },
+      latest: { windMph: 11.2, gustMph: null, dirDeg: 185, dirCardinal: 'S', airTempF: 48, time: freshTs },
       waterTempF: 47.5,
     },
     ssp: {
       ok: true,
-      windMph: 9.8,
-      gustMph: 16.4,
+      windMph: 13.4,
+      gustMph: 18.2,
       dirDeg: 190,
       dirCardinal: 'S',
       airTempF: 47,
-      fetchedAt: '2026-12-15T11:00:00Z',
+      timestamp: freshTs,
     },
     wsdotStations: [],
     areaStations: [],
+    nowMs: now,
   });
-  assert.equal(reading.windMph, 11.2);
-  assert.equal(reading.gustMph, 16.4);
-  assert.equal(reading.gustSource, 'SSP');
+  assert.equal(sspWins.shortName, 'SSP');
+  assert.equal(sspWins.windMph, 13.4);
+  assert.equal(sspWins.gustMph, 18.2);
+  assert.equal(sspWins.waterTempF, 47.5);
+
+  // 2. Fresh WSDOT Bridge beats stale SSP and stale Buoy
+  const bridgeWins = selectPrimaryReading({
+    buoy: {
+      ok: true,
+      latest: { windMph: 6.9, gustMph: null, dirDeg: 156, dirCardinal: 'SSE', airTempF: 46, time: staleTs },
+      waterTempF: 50.3,
+    },
+    ssp: {
+      ok: true,
+      windMph: 5.0,
+      gustMph: 7.0,
+      dirDeg: 160,
+      dirCardinal: 'SSE',
+      airTempF: 45,
+      timestamp: staleTs,
+    },
+    wsdotStations: [
+      { name: 'SR 520 Bridge', isBridge: true, windMph: 12.0, gustMph: null, dirDeg: 180, dirCardinal: 'S', airTempF: 47, timestamp: freshTs },
+    ],
+    areaStations: [
+      { id: 'KRNT', name: 'Renton', windMph: 10.0, gustMph: 16.5, dirDeg: 180, dirCardinal: 'S', airTempF: 48, timestamp: freshTs },
+    ],
+    nowMs: now,
+  });
+  assert.equal(bridgeWins.shortName, 'SR-520');
+  assert.equal(bridgeWins.gustMph, 16.5);
+  assert.equal(bridgeWins.gustSource, 'KRNT');
+
+  // 3. Never borrow a donor gust that is lower than primary sustained wind
+  const noLowGust = selectPrimaryReading({
+    buoy: {
+      ok: true,
+      latest: { windMph: 11.2, gustMph: null, dirDeg: 185, dirCardinal: 'S', airTempF: 48, time: freshTs },
+      waterTempF: 47.5,
+    },
+    ssp: null,
+    wsdotStations: [],
+    areaStations: [
+      { id: 'KRNT', name: 'Renton', windMph: 4.0, gustMph: 6.0, dirDeg: 180, dirCardinal: 'S', airTempF: 48, timestamp: freshTs },
+    ],
+    nowMs: now,
+  });
+  assert.equal(noLowGust.shortName, 'Lake Buoy');
+  assert.equal(noLowGust.gustMph, null);
 });
 
 test('Lake Washington launch advisor distinguishes Southerly vs Northerly fetch', () => {
