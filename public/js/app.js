@@ -1958,7 +1958,22 @@ function setTab(tabName) {
       if (cam.imageUrl) preloadCamFrame(cam, state.camCacheBust);
     }
   }
+  const mainEl = document.querySelector('main.container');
+  if (mainEl) mainEl.scrollTop = 0;
   window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+/**
+ * Lock mobile flex shell height to the actual unobstructed visual viewport height
+ * so Android standalone PWA bottom navigation never slips beneath OS navigation controls.
+ */
+function syncAppViewportHeight() {
+  const vv = window.visualViewport;
+  if (vv && Math.abs(vv.scale - 1) > 0.02) return;
+  const h = vv ? Math.round(vv.height) : window.innerHeight;
+  if (h > 200) {
+    document.documentElement.style.setProperty('--app-height', `${h}px`);
+  }
 }
 
 function syncUnitButtons() {
@@ -2142,6 +2157,14 @@ function wireEvents() {
 /* ---------- Boot ---------- */
 
 (function init() {
+  syncAppViewportHeight();
+  window.addEventListener('resize', syncAppViewportHeight, { passive: true });
+  window.addEventListener('orientationchange', syncAppViewportHeight, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncAppViewportHeight, { passive: true });
+    window.visualViewport.addEventListener('scroll', syncAppViewportHeight, { passive: true });
+  }
+
   applyTheme(state.theme);
   syncUnitButtons();
   $('heroUnit').textContent = formatUnitLabel(state.unit);

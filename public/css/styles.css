@@ -80,6 +80,9 @@
 html {
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
@@ -88,8 +91,13 @@ body {
   background: var(--bg);
   color: var(--ink);
   line-height: 1.45;
-  min-height: 100dvh;
-  padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 16px);
+  height: var(--app-height, 100dvh);
+  max-height: var(--app-height, 100dvh);
+  overflow: hidden;
+  overscroll-behavior: none;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
 }
 
 button,
@@ -116,10 +124,11 @@ a:hover {
 /* ---------- Top Navigation Header ---------- */
 
 .top-bar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 40;
-  height: var(--header-h);
+  flex: 0 0 auto;
+  height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 14px 0;
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -128,7 +137,6 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 14px;
 }
 
 .brand {
@@ -284,6 +292,7 @@ a:hover {
 /* ---------- Demo / Offline Banner ---------- */
 
 .demo-banner {
+  flex: 0 0 auto;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   padding: 8px 14px;
@@ -333,9 +342,16 @@ a:hover {
 /* ---------- Main Container & Sections ---------- */
 
 .container {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   max-width: 1080px;
   margin: 0 auto;
   padding: 14px 12px 24px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 
 .tab-panel {
@@ -1777,9 +1793,10 @@ a:hover {
 
 .model-readout-vals {
   margin-top: 2px;
-  font-size: 0.78rem;
+  font-size: clamp(0.69rem, 3.1vw, 0.78rem);
   color: var(--ink);
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.25;
 }
 
 .model-readout-vals small {
@@ -2781,14 +2798,13 @@ input[type='range'] {
 /* ---------- Mobile Bottom Tab Bar ---------- */
 
 .bottom-nav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  flex: 0 0 auto;
   z-index: 45;
-  height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  width: 100%;
+  height: calc(var(--tabbar-h) + max(env(safe-area-inset-bottom, 0px), env(safe-area-max-inset-bottom, 0px)));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), env(safe-area-max-inset-bottom, 0px));
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--border);
@@ -2838,8 +2854,25 @@ input[type='range'] {
 }
 
 @media (min-width: 720px) {
+  html {
+    height: auto;
+    overflow: visible;
+    overscroll-behavior: auto;
+  }
   body {
+    display: block;
+    height: auto;
+    max-height: none;
+    min-height: 100dvh;
+    overflow: visible;
+    overscroll-behavior: auto;
     padding-bottom: 32px;
+  }
+  .top-bar {
+    position: sticky;
+    top: 0;
+    height: var(--header-h);
+    padding: 0 14px;
   }
   .desktop-nav {
     display: inline-flex;
@@ -2848,6 +2881,9 @@ input[type='range'] {
     display: none;
   }
   .container {
+    flex: none;
+    min-height: auto;
+    overflow: visible;
     padding: 20px 20px 36px;
   }
   .cams-grid {
