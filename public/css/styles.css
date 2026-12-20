@@ -1225,21 +1225,26 @@ a:hover {
 
 .horizon-bar-track {
   position: relative;
-  height: 20px;
+  height: 36px;
+  margin: -6px 0 -6px;
   border-radius: 999px;
   cursor: ew-resize;
   touch-action: none;
+  -webkit-user-select: none;
   user-select: none;
   outline: none;
 }
 
-.horizon-bar-track:focus-visible {
+.horizon-bar-track:focus-visible .horizon-bar-fill {
   box-shadow: 0 0 0 2px var(--accent);
 }
 
 .horizon-bar-fill {
   position: absolute;
-  inset: 2px 0;
+  left: 0;
+  right: 0;
+  top: 9px;
+  bottom: 9px;
   border-radius: 999px;
   overflow: hidden;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
@@ -1256,10 +1261,10 @@ a:hover {
 
 .horizon-thumb {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 7px;
+  bottom: 7px;
   border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.9);
+  border: 2px solid rgba(255, 255, 255, 0.92);
   background: rgba(255, 255, 255, 0.14);
   box-shadow: 0 1px 5px rgba(8, 22, 34, 0.38);
   pointer-events: none;
@@ -1269,14 +1274,25 @@ a:hover {
 .horizon-cursor-ring {
   position: absolute;
   top: 50%;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   border: 2.5px solid #ffffff;
   background: rgba(15, 23, 42, 0.28);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
   transform: translate(-50%, -50%);
   pointer-events: none;
+  transition: left 0.08s linear;
+}
+
+.horizon-bar-track.is-dragging .horizon-thumb,
+.horizon-bar-track.is-dragging .horizon-cursor-ring {
+  transition: none;
+}
+
+.horizon-now-btn.hidden,
+.horizon-drag-hint.hidden {
+  display: none;
 }
 
 .horizon-scale-row {
@@ -1390,6 +1406,90 @@ a:hover {
   font-family: var(--font-sans);
   font-size: 9px;
   font-weight: 700;
+}
+
+.chart-axis-line {
+  stroke: var(--border-strong);
+  stroke-width: 1.1;
+}
+
+.chart-tick-major {
+  stroke: var(--ink-muted);
+  stroke-width: 1.2;
+}
+
+.chart-tick-minor {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  opacity: 0.78;
+}
+
+.chart-night-shade {
+  fill: #0f172a;
+  opacity: 0.075;
+}
+
+[data-theme='dark'] .chart-night-shade {
+  fill: #020810;
+  opacity: 0.34;
+}
+
+.chart-day-seg {
+  fill: #f59e0b;
+  opacity: 0.88;
+}
+
+.chart-night-seg {
+  fill: #1e293b;
+  opacity: 0.92;
+}
+
+[data-theme='dark'] .chart-day-seg {
+  fill: #fbbf24;
+  opacity: 0.85;
+}
+
+[data-theme='dark'] .chart-night-seg {
+  fill: #132234;
+  opacity: 0.96;
+}
+
+.chart-day-glyph {
+  fill: #451a03;
+  font-size: 8.5px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.chart-night-glyph {
+  fill: #cbd5e1;
+  font-size: 8.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.chart-daynight-lbl {
+  fill: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 8.5px;
+  font-weight: 700;
+}
+
+.legend-day-swatch {
+  width: 12px;
+  height: 7px;
+  border-radius: 3px;
+  background: #f59e0b;
+  display: inline-block;
+}
+
+.legend-night-swatch {
+  width: 12px;
+  height: 7px;
+  border-radius: 3px;
+  background: #1e293b;
+  border: 1px solid var(--border-strong);
+  display: inline-block;
 }
 
 .windows-strip {

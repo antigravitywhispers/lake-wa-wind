@@ -8,6 +8,7 @@ import {
   windSpeedToColor,
   WIND_COLOR_STOPS,
   sampleWindField,
+  classifyDaylightHours,
   MPH_TO_KT,
   MPH_TO_KPH,
 } from './wind-engine.js';
@@ -53,9 +54,44 @@ function formatDayShortFromIso(isoStr) {
   return `${wd} ${d.getDate()}`;
 }
 
+const horizonBarStates = new WeakMap();
+
+function syncHorizonSelection(container, st) {
+  const { total, windowHours, clampedStart, clampedSel, hours } = st;
+  const selectedDayKey = hours[clampedSel]?.dateKey;
+  const thumbLeftPct = (clampedStart / Math.max(1, total)) * 100;
+  const thumbWidthPct = Math.min(100 - thumbLeftPct, (Math.min(windowHours, total) / Math.max(1, total)) * 100);
+  const cursorPct = (clampedSel / Math.max(1, total - 1)) * 100;
+
+  const track = container.querySelector('.horizon-bar-track');
+  if (track) {
+    track.setAttribute('aria-valuenow', String(clampedSel));
+    track.classList.toggle('is-dragging', Boolean(st.dragging));
+  }
+  const thumb = container.querySelector('.horizon-thumb');
+  if (thumb) {
+    thumb.style.left = `${thumbLeftPct.toFixed(2)}%`;
+    thumb.style.width = `${Math.max(8, thumbWidthPct).toFixed(2)}%`;
+  }
+  const ring = container.querySelector('.horizon-cursor-ring');
+  if (ring) {
+    ring.style.left = `${Math.max(1.5, Math.min(98.5, cursorPct)).toFixed(2)}%`;
+  }
+
+  container.querySelectorAll('[data-horizon-day]').forEach((btn) => {
+    const d = st.days[Number(btn.dataset.horizonDay)];
+    btn.classList.toggle('active', Boolean(d && d.dateKey === selectedDayKey));
+  });
+
+  const resetBtn = container.querySelector('[data-horizon-reset]');
+  const hintEl = container.querySelector('.horizon-drag-hint');
+  if (resetBtn) resetBtn.classList.toggle('hidden', clampedStart <= 0);
+  if (hintEl) hintEl.classList.toggle('hidden', clampedStart > 0);
+}
+
 /**
  * Render the Windy-style 10-day "at a glance" consensus wind strength bar with clickable day headers
- * and an interactive sliding viewport thumb that pans the 36-hour detail chart below.
+ * and a persistent-DOM sliding viewport thumb so touch & pointer dragging stay 60fps smooth.
  */
 export function renderConsensusHorizonBar(
   container,
@@ -71,6 +107,7 @@ export function renderConsensusHorizonBar(
   const days = horizon?.days || [];
   if (!hours.length || !days.length) {
     container.innerHTML = '';
+    horizonBarStates.delete(container);
     return;
   }
 
@@ -78,7 +115,41 @@ export function renderConsensusHorizonBar(
   const maxStart = Math.max(0, total - windowHours);
   const clampedStart = Math.max(0, Math.min(windowStartIdx, maxStart));
   const clampedSel = Math.max(0, Math.min(selectedGlobalIdx, total - 1));
-  const selectedDayKey = hours[clampedSel]?.dateKey;
+  const sig = `${total}|${hours[0]?.time}|${hours[total - 1]?.time}|${days.length}|${unit}|${hours.map((h) => h.colorHex).join(',')}`;
+
+  let st = horizonBarStates.get(container);
+  if (st && st.sig === sig && container.querySelector('.horizon-bar-track')) {
+    // Update existing persistent DOM in-place so active touch/pointer captures are never interrupted
+    st.hours = hours;
+    st.days = days;
+    st.total = total;
+    st.windowHours = windowHours;
+    st.maxStart = maxStart;
+    st.clampedStart = clampedStart;
+    st.clampedSel = clampedSel;
+    st.onPan = onPan;
+    syncHorizonSelection(container, st);
+    return;
+  }
+
+  st = {
+    sig,
+    hours,
+    days,
+    total,
+    windowHours,
+    maxStart,
+    clampedStart,
+    clampedSel,
+    onPan,
+    dragging: false,
+    pointerId: null,
+    pendingRaf: null,
+    pendingTarget: null,
+    lastEmittedStart: clampedStart,
+    lastEmittedSel: clampedSel,
+  };
+  horizonBarStates.set(container, st);
 
   // Build crisp continuous CSS linear-gradient from hourly consensus colors
   const denom = Math.max(1, total - 1);
@@ -95,19 +166,15 @@ export function renderConsensusHorizonBar(
     })
     .join('');
 
-  const thumbLeftPct = (clampedStart / Math.max(1, total)) * 100;
-  const thumbWidthPct = Math.min(100 - thumbLeftPct, (Math.min(windowHours, total) / Math.max(1, total)) * 100);
-  const cursorPct = (clampedSel / Math.max(1, total - 1)) * 100;
   const unitLbl = formatUnitLabel(unit);
 
   const dayBtnsHtml = days
     .map((d, idx) => {
-      const isSelected = d.dateKey === selectedDayKey;
       const peakStr = `${formatSpeed(d.peakWindMph, unit, 0)} ${unitLbl}`;
       return `
         <button
           type="button"
-          class="horizon-day-btn ${d.isFoilable ? 'foilable' : 'calm'} ${isSelected ? 'active' : ''}"
+          class="horizon-day-btn ${d.isFoilable ? 'foilable' : 'calm'}"
           data-horizon-day="${idx}"
           title="${d.weekdayShort} ${d.monthShort} ${d.dayNum} · Peak consensus ${peakStr}"
         >
@@ -144,16 +211,8 @@ export function renderConsensusHorizonBar(
       <div class="horizon-bar-fill" style="background: linear-gradient(90deg, ${gradientStops});">
         ${dayDividers}
       </div>
-      <div
-        class="horizon-thumb"
-        style="left:${thumbLeftPct.toFixed(2)}%; width:${Math.max(8, thumbWidthPct).toFixed(2)}%;"
-        title="Active ${Math.min(windowHours, total)}h detail window"
-      ></div>
-      <div
-        class="horizon-cursor-ring"
-        style="left:${Math.max(1.5, Math.min(98.5, cursorPct)).toFixed(2)}%;"
-        aria-hidden="true"
-      ></div>
+      <div class="horizon-thumb" title="Active ${Math.min(windowHours, total)}h detail window"></div>
+      <div class="horizon-cursor-ring" aria-hidden="true"></div>
     </div>
     <div class="horizon-scale-row">
       <div class="horizon-scale-pills">
@@ -165,69 +224,142 @@ export function renderConsensusHorizonBar(
           .join('')}
         <span class="horizon-scale-unit mono">(${unitLbl})</span>
       </div>
-      ${
-        clampedStart > 0
-          ? '<button type="button" class="horizon-now-btn" data-horizon-reset="1">← Back to Now</button>'
-          : '<span class="horizon-drag-hint">Tap day or scrub bar</span>'
-      }
+      <button type="button" class="horizon-now-btn hidden" data-horizon-reset="1">← Back to Now</button>
+      <span class="horizon-drag-hint">Tap day or scrub bar</span>
     </div>
   `;
 
-  if (typeof onPan !== 'function') return;
+  syncHorizonSelection(container, st);
+
+  const emitPan = (newStart, targetIdx, immediate = false) => {
+    st.clampedStart = newStart;
+    st.clampedSel = targetIdx;
+    syncHorizonSelection(container, st);
+
+    const flush = () => {
+      st.pendingRaf = null;
+      if (!st.pendingTarget) return;
+      const { s, t } = st.pendingTarget;
+      st.pendingTarget = null;
+      if (s === st.lastEmittedStart && t === st.lastEmittedSel) return;
+      st.lastEmittedStart = s;
+      st.lastEmittedSel = t;
+      if (typeof st.onPan === 'function') st.onPan(s, t);
+    };
+
+    st.pendingTarget = { s: newStart, t: targetIdx };
+    if (immediate) {
+      if (st.pendingRaf) {
+        cancelAnimationFrame(st.pendingRaf);
+        st.pendingRaf = null;
+      }
+      flush();
+    } else if (!st.pendingRaf) {
+      st.pendingRaf = requestAnimationFrame(flush);
+    }
+  };
 
   container.querySelectorAll('[data-horizon-day]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const d = days[Number(btn.dataset.horizonDay)];
+      const d = st.days[Number(btn.dataset.horizonDay)];
       if (!d) return;
-      // Show the selected day cleanly inside the 36h chart, focusing on its peak or midday hour
       const targetFocus = d.peakIdx ?? d.startIdx;
-      const newStart = Math.max(0, Math.min(maxStart, d.startIdx));
-      onPan(newStart, targetFocus);
+      const newStart = Math.max(0, Math.min(st.maxStart, d.startIdx));
+      emitPan(newStart, targetFocus, true);
     });
   });
 
   const resetBtn = container.querySelector('[data-horizon-reset]');
   if (resetBtn) {
-    resetBtn.addEventListener('click', () => onPan(0, 0));
+    resetBtn.addEventListener('click', () => emitPan(0, 0, true));
   }
 
   const track = container.querySelector('.horizon-bar-track');
   if (track) {
-    const scrubToClientX = (clientX) => {
+    const scrubToClientX = (clientX, immediate = false) => {
       const rect = track.getBoundingClientRect();
       if (!rect.width) return;
       const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const targetIdx = Math.round(frac * (total - 1));
-      const newStart = Math.max(0, Math.min(maxStart, targetIdx - Math.floor(windowHours / 3)));
-      onPan(newStart, targetIdx);
+      const targetIdx = Math.round(frac * (st.total - 1));
+      const newStart = Math.max(0, Math.min(st.maxStart, targetIdx - Math.floor(st.windowHours / 3)));
+      emitPan(newStart, targetIdx, immediate);
     };
 
-    let dragging = false;
+    let pointerHandlingTouch = false;
+
     track.addEventListener('pointerdown', (e) => {
-      dragging = true;
-      track.setPointerCapture?.(e.pointerId);
-      scrubToClientX(e.clientX);
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'touch') pointerHandlingTouch = true;
+      e.preventDefault();
+      st.dragging = true;
+      st.pointerId = e.pointerId;
+      try {
+        track.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore synthetic pointer events without active pointerId
+      }
+      scrubToClientX(e.clientX, true);
     });
+
     track.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      scrubToClientX(e.clientX);
+      if (!st.dragging) return;
+      if (st.pointerId != null && e.pointerId != null && e.pointerId !== st.pointerId) return;
+      e.preventDefault();
+      scrubToClientX(e.clientX, false);
     });
-    const endDrag = () => {
-      dragging = false;
+
+    const endPointer = (e) => {
+      if (!st.dragging) return;
+      if (st.pointerId != null && e?.pointerId != null && e.pointerId !== st.pointerId) return;
+      st.dragging = false;
+      st.pointerId = null;
+      pointerHandlingTouch = false;
+      syncHorizonSelection(container, st);
     };
-    track.addEventListener('pointerup', endDrag);
-    track.addEventListener('pointercancel', endDrag);
+    track.addEventListener('pointerup', endPointer);
+    track.addEventListener('pointercancel', endPointer);
+
+    // Explicit non-passive touch listeners ensure smooth iOS/Android drag without page-scroll hijack
+    track.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!e.touches?.length) return;
+        e.preventDefault();
+        if (pointerHandlingTouch) return;
+        st.dragging = true;
+        scrubToClientX(e.touches[0].clientX, true);
+      },
+      { passive: false }
+    );
+    track.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!e.touches?.length) return;
+        e.preventDefault();
+        if (!st.dragging || pointerHandlingTouch) return;
+        scrubToClientX(e.touches[0].clientX, false);
+      },
+      { passive: false }
+    );
+    const endTouch = () => {
+      if (pointerHandlingTouch) return;
+      st.dragging = false;
+      syncHorizonSelection(container, st);
+    };
+    track.addEventListener('touchend', endTouch, { passive: true });
+    track.addEventListener('touchcancel', endTouch, { passive: true });
+
     track.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        const nextIdx = Math.min(total - 1, clampedSel + 6);
-        const newStart = Math.max(0, Math.min(maxStart, nextIdx - Math.floor(windowHours / 3)));
-        onPan(newStart, nextIdx);
+        const nextIdx = Math.min(st.total - 1, st.clampedSel + 6);
+        const newStart = Math.max(0, Math.min(st.maxStart, nextIdx - Math.floor(st.windowHours / 3)));
+        emitPan(newStart, nextIdx, true);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        const prevIdx = Math.max(0, clampedSel - 6);
-        const newStart = Math.max(0, Math.min(maxStart, prevIdx - Math.floor(windowHours / 3)));
-        onPan(newStart, prevIdx);
+        const prevIdx = Math.max(0, st.clampedSel - 6);
+        const newStart = Math.max(0, Math.min(st.maxStart, prevIdx - Math.floor(st.windowHours / 3)));
+        emitPan(newStart, prevIdx, true);
       }
     });
   }
@@ -235,7 +367,8 @@ export function renderConsensusHorizonBar(
 
 /**
  * Render an interactive multi-model SVG wind line chart with horizontal wind-rating bands
- * (Foilable / Prime / Lit / Nuking), vertical W1/W2 window highlights, and dotted gust curves for all models.
+ * (Foilable / Prime / Lit / Nuking), top Day/Night indicator ribbon + subtle nighttime shading,
+ * vertical W1/W2 window highlights, minor 1h ticks, and dotted gust curves for all models.
  */
 export function renderMultiModelChart(
   container,
@@ -245,7 +378,8 @@ export function renderMultiModelChart(
   onSelectHour = null,
   windows = [],
   onSelectWindow = null,
-  timesOverride = null
+  timesOverride = null,
+  daily = []
 ) {
   if (!container) return;
   const activeModels = (models || []).filter((m) => m.points && m.points.length > 0);
@@ -285,16 +419,51 @@ export function renderMultiModelChart(
   maxMph = Math.ceil((maxMph + 3) / 5) * 5;
 
   const W = 720;
-  const H = 248;
+  const H = 266;
   const padL = 38;
   const padR = 56;
-  const padT = 28;
-  const padB = 34;
+  const padT = 38;
+  const padB = 38;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
+  const dayBarY = padT - 13;
+  const dayBarH = 10;
 
   const xOf = (i) => padL + (hoursCount > 1 ? (i / (hoursCount - 1)) * plotW : plotW / 2);
   const yOf = (mph) => padT + plotH - (Math.min(mph, maxMph) / maxMph) * plotH;
+
+  // Day / Night indicator ribbon along the top of the plot + subtle nighttime plot shading
+  const daylight = classifyDaylightHours(times, daily);
+  const nightShadeSvg = daylight.spans
+    .filter((sp) => !sp.isDay)
+    .map((sp) => {
+      const x0 = padL + sp.startFrac * plotW;
+      const w = Math.max(0, (sp.endFrac - sp.startFrac) * plotW);
+      if (w < 1) return '';
+      return `<rect x="${x0.toFixed(1)}" y="${padT}" width="${w.toFixed(1)}" height="${plotH}" class="chart-night-shade" />`;
+    })
+    .join('');
+
+  const dayNightRibbonSvg = daylight.spans
+    .map((sp) => {
+      const x0 = padL + sp.startFrac * plotW;
+      const w = Math.max(0, (sp.endFrac - sp.startFrac) * plotW);
+      if (w < 0.8) return '';
+      const midX = x0 + w / 2;
+      const showGlyph = w >= 26;
+      const cls = sp.isDay ? 'chart-day-seg' : 'chart-night-seg';
+      const glyph = sp.isDay ? '☀' : '☾';
+      const glyphCls = sp.isDay ? 'chart-day-glyph' : 'chart-night-glyph';
+      return `
+        <rect x="${x0.toFixed(1)}" y="${dayBarY}" width="${w.toFixed(1)}" height="${dayBarH}" class="${cls}" />
+        ${
+          showGlyph
+            ? `<text x="${midX.toFixed(1)}" y="${(dayBarY + dayBarH - 1.5).toFixed(1)}" text-anchor="middle" class="${glyphCls}">${glyph}</text>`
+            : ''
+        }
+      `;
+    })
+    .join('');
 
   // Horizontal wind-rating zone bands matching the table/window tiers, with labels in the right gutter
   const ratingBandsSvg = TIER_BANDS.map((band) => {
@@ -348,8 +517,8 @@ export function renderMultiModelChart(
     windowChipsList.push(`
       <a href="#window-card-${idx}" class="chart-window-chip ${isActive ? 'active' : ''}" data-window-idx="${idx}" tabindex="0" aria-label="Jump to foiling window W${idx + 1} details below">
         <title>Jump to W${idx + 1} details below</title>
-        <rect x="${(midX - 18).toFixed(1)}" y="${(padT - 20).toFixed(1)}" width="36" height="16" rx="8" fill="${col}" opacity="${isActive ? '1' : '0.9'}" class="chart-window-chip-bg" />
-        <text x="${midX.toFixed(1)}" y="${(padT - 9).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" font-family="var(--font-mono)">W${idx + 1}↓</text>
+        <rect x="${(midX - 18).toFixed(1)}" y="4" width="36" height="16" rx="8" fill="${col}" opacity="${isActive ? '1' : '0.9'}" class="chart-window-chip-bg" />
+        <text x="${midX.toFixed(1)}" y="15" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" font-family="var(--font-mono)">W${idx + 1}↓</text>
       </a>
     `);
   });
@@ -419,21 +588,34 @@ export function renderMultiModelChart(
     return pieces.join('');
   });
 
+  // Major 4-hour labeled ticks + minor unlabeled 1-hour ticks along the X-axis baseline
+  const axisY = padT + plotH;
+  const xTickMarks = [];
   const xTicks = [];
   let lastDayTagged = '';
-  for (let i = 0; i < hoursCount; i += 4) {
-    const t = times[i];
-    const lbl = formatHourShort(t);
-    const dateKey = String(t).slice(0, 10);
-    const showDay = i === 0 || dateKey !== lastDayTagged;
-    lastDayTagged = dateKey;
+  for (let i = 0; i < hoursCount; i++) {
     const x = xOf(i).toFixed(1);
-    xTicks.push(
-      `<text x="${x}" y="${H - 14}" text-anchor="middle" class="chart-axis-text">${lbl}</text>`
-    );
-    if (showDay) {
+    const isMajor = i % 4 === 0;
+    if (isMajor) {
+      xTickMarks.push(
+        `<line x1="${x}" y1="${axisY}" x2="${x}" y2="${axisY + 6}" class="chart-tick-major" />`
+      );
+      const t = times[i];
+      const lbl = formatHourShort(t);
+      const dateKey = String(t).slice(0, 10);
+      const showDay = i === 0 || dateKey !== lastDayTagged;
+      lastDayTagged = dateKey;
       xTicks.push(
-        `<text x="${x}" y="${H - 2}" text-anchor="middle" class="chart-axis-day">${formatDayShortFromIso(t)}</text>`
+        `<text x="${x}" y="${H - 16}" text-anchor="middle" class="chart-axis-text">${lbl}</text>`
+      );
+      if (showDay) {
+        xTicks.push(
+          `<text x="${x}" y="${H - 3}" text-anchor="middle" class="chart-axis-day">${formatDayShortFromIso(t)}</text>`
+        );
+      }
+    } else {
+      xTickMarks.push(
+        `<line x1="${x}" y1="${axisY}" x2="${x}" y2="${axisY + 3.5}" class="chart-tick-minor" />`
       );
     }
   }
@@ -441,15 +623,27 @@ export function renderMultiModelChart(
   const colW = plotW / Math.max(1, hoursCount);
   const hitRects = times.map((t, i) => {
     const x = xOf(i) - colW / 2;
-    return `<rect x="${Math.max(padL, x).toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" fill="transparent" class="chart-hit" data-hour-idx="${i}" />`;
+    return `<rect x="${Math.max(padL, x).toFixed(1)}" y="${dayBarY}" width="${colW.toFixed(1)}" height="${plotH + (padT - dayBarY)}" fill="transparent" class="chart-hit" data-hour-idx="${i}" />`;
   });
 
   container.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-model wind and gust forecast chart with wind rating zones">
+    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-model wind and gust forecast chart with daylight indicator and wind rating zones">
+      <defs>
+        <clipPath id="fcDayRibbonClip">
+          <rect x="${padL}" y="${dayBarY}" width="${plotW}" height="${dayBarH}" rx="4" />
+        </clipPath>
+      </defs>
+      <!-- Subtle nighttime shading behind plot -->
+      ${nightShadeSvg}
       <!-- Rating tier horizontal bands -->
       ${ratingBandsSvg}
       <!-- Window vertical highlights matching Foiling Windows table -->
       ${windowHighlightsSvg}
+      <!-- Top Day / Night visual ribbon -->
+      <g clip-path="url(#fcDayRibbonClip)" class="chart-daynight-ribbon" aria-label="Daylight and nighttime periods">
+        ${dayNightRibbonSvg}
+      </g>
+      <text x="${(W - padR + 6).toFixed(1)}" y="${(dayBarY + dayBarH - 1.5).toFixed(1)}" text-anchor="start" class="chart-daynight-lbl">☀/☾</text>
       <!-- Horizontal gridlines -->
       ${yTicks
         .map((v) => {
@@ -461,21 +655,24 @@ export function renderMultiModelChart(
           `;
         })
         .join('')}
+      <!-- X axis baseline & hourly ticks (major 4h + minor 1h) -->
+      <line x1="${padL}" y1="${axisY}" x2="${W - padR}" y2="${axisY}" class="chart-axis-line" />
+      ${xTickMarks.join('')}
       <!-- 8 mph wingfoiling baseline -->
       <line x1="${padL}" y1="${baselineY.toFixed(1)}" x2="${W - padR}" y2="${baselineY.toFixed(1)}" class="chart-baseline-line" />
       <text x="${padL + 6}" y="${(baselineY + 12).toFixed(1)}" text-anchor="start" class="chart-baseline-label">${baselineLabel}</text>
       <!-- Selected hour indicator -->
-      <line x1="${selX.toFixed(1)}" y1="${padT}" x2="${selX.toFixed(1)}" y2="${H - padB}" class="chart-cursor-line" />
+      <line x1="${selX.toFixed(1)}" y1="${dayBarY}" x2="${selX.toFixed(1)}" y2="${H - padB}" class="chart-cursor-line" />
       <!-- Dotted gust curves for all models -->
       ${gustPaths.join('')}
       <!-- Solid sustained wind curves -->
       ${modelPaths.join('')}
       <!-- Selected hour markers for each active model -->
       ${selectedDots.join('')}
-      <!-- X axis -->
+      <!-- X axis labels -->
       ${xTicks.join('')}
       <!-- Unit corner label -->
-      <text x="${padL - 8}" y="13" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
+      <text x="${padL - 8}" y="15" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
       <!-- Interactive hit columns -->
       ${hitRects.join('')}
       <!-- Linkified W1/W2 window chips on top so clicks always hit them -->
@@ -494,6 +691,14 @@ export function renderMultiModelChart(
       <span class="legend-item">
         <span class="legend-swatch legend-dotted"></span>
         <span>Gusts (all models)</span>
+      </span>
+      <span class="legend-item">
+        <span class="legend-day-swatch"></span>
+        <span>☀ Day</span>
+      </span>
+      <span class="legend-item">
+        <span class="legend-night-swatch"></span>
+        <span>☾ Night</span>
       </span>
     </div>
   `;
@@ -1525,8 +1730,8 @@ export function createWindVectorMap(container) {
   const particles = Array.from({ length: PARTICLE_COUNT }, () => ({
     x: Math.random() * W,
     y: Math.random() * H,
-    age: Math.floor(Math.random() * 44),
-    maxAge: 24 + Math.floor(Math.random() * 28),
+    age: Math.floor(Math.random() * 68),
+    maxAge: 46 + Math.floor(Math.random() * 44),
   }));
 
   let scaleBarEl = null;
@@ -1742,7 +1947,7 @@ export function createWindVectorMap(container) {
     p.x = Math.random() * W;
     p.y = Math.random() * H;
     p.age = 0;
-    p.maxAge = 24 + Math.floor(Math.random() * 28);
+    p.maxAge = 46 + Math.floor(Math.random() * 44);
   }
 
   function stepParticles(dtSec) {
@@ -1750,7 +1955,7 @@ export function createWindVectorMap(container) {
     // Gently fade existing white streaks to transparent without darkening underlying map
     partCtx.save();
     partCtx.globalCompositeOperation = 'destination-in';
-    partCtx.fillStyle = 'rgba(0, 0, 0, 0.79)';
+    partCtx.fillStyle = 'rgba(0, 0, 0, 0.85)';
     partCtx.fillRect(0, 0, W, H);
     partCtx.restore();
 
@@ -1763,8 +1968,8 @@ export function createWindVectorMap(container) {
         resetParticle(p);
       }
       const { u, v, spd } = sampleGrid(p.x, p.y);
-      // Scale speed smoothly so 3 mph drifts gently and 22 mph flows briskly in crisp short wisps
-      const velScale = (0.11 + Math.min(0.75, spd * 0.026)) * dtScale;
+      // Calibrated calm Windy-style glide (~3.5x slower than raw mph) so wind flow is easy to read
+      const velScale = (0.032 + Math.min(0.18, spd * 0.0068)) * dtScale;
       const dx = u * velScale;
       const dy = -v * velScale; // Canvas y points down; geographic v points North (up)
       const nx = p.x + dx;
@@ -1774,9 +1979,9 @@ export function createWindVectorMap(container) {
       const envelope = Math.sin(lifeFrac * Math.PI);
       const alpha = Math.min(0.88, (0.34 + Math.min(0.46, spd * 0.022)) * envelope);
 
-      if (Math.hypot(dx, dy) > 0.04) {
+      if (Math.hypot(dx, dy) > 0.03) {
         partCtx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
-        partCtx.lineWidth = spd >= 16 ? 1.55 : 1.2;
+        partCtx.lineWidth = spd >= 16 ? 1.55 : 1.25;
         partCtx.beginPath();
         partCtx.moveTo(p.x, p.y);
         partCtx.lineTo(nx, ny);
@@ -1836,7 +2041,7 @@ export function createWindVectorMap(container) {
         if (!total) return;
         const nextIdx = (currentIdx + 1) % total;
         selectFrame(nextIdx, true);
-      }, 950);
+      }, 1300);
     }
     syncPlayButton();
   }

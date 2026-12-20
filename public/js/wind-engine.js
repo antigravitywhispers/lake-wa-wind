@@ -779,6 +779,79 @@ export function buildConsensusHorizon(models = [], nowMs = Date.now(), maxHours 
   };
 }
 
+function parseLocalDecimalHour(iso) {
+  const m = String(iso || '').match(/T(\d{2}):(\d{2})/);
+  if (!m) return null;
+  return Number(m[1]) + Number(m[2]) / 60;
+}
+
+/**
+ * Classify hourly forecast timestamps into daylight vs. nighttime hours and contiguous
+ * fractional spans using daily sunrise/sunset metadata (falling back to 07:00–17:30).
+ */
+export function classifyDaylightHours(times = [], daily = []) {
+  if (!Array.isArray(times) || !times.length) {
+    return { hours: [], spans: [] };
+  }
+  const sunByDate = new Map();
+  for (const d of daily || []) {
+    if (!d?.date) continue;
+    const sr = parseLocalDecimalHour(d.sunrise);
+    const ss = parseLocalDecimalHour(d.sunset);
+    if (sr != null && ss != null && ss > sr) {
+      sunByDate.set(d.date, { sunriseHr: sr, sunsetHr: ss });
+    }
+  }
+
+  const hours = times.map((t, idx) => {
+    const m = String(t || '').match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+    const dateKey = m ? m[1] : '';
+    const hr = m ? Number(m[2]) + Number(m[3]) / 60 : 12;
+    const sun = sunByDate.get(dateKey) || { sunriseHr: 7.0, sunsetHr: 17.5 };
+    const isDay = hr + 0.5 >= sun.sunriseHr && hr + 0.5 < sun.sunsetHr;
+    return {
+      idx,
+      time: t,
+      dateKey,
+      hr,
+      sunriseHr: sun.sunriseHr,
+      sunsetHr: sun.sunsetHr,
+      isDay,
+    };
+  });
+
+  const n = hours.length;
+  const denom = Math.max(1, n - 1);
+  // Compute exact fractional boundary positions along [0..1] for crisp sunrise/sunset transitions
+  const spans = [];
+  let cur = null;
+  for (let i = 0; i < n; i++) {
+    const h = hours[i];
+    if (!cur) {
+      cur = { isDay: h.isDay, startIdx: i, endIdx: i, startFrac: 0, endFrac: 0 };
+    } else if (h.isDay === cur.isDay) {
+      cur.endIdx = i;
+    } else {
+      // Exact transition between hour i-1 and i using sunrise or sunset decimal hour
+      const prev = hours[i - 1];
+      const boundaryHr = h.isDay ? h.sunriseHr : prev.sunsetHr;
+      let offset = boundaryHr - prev.hr;
+      if (!Number.isFinite(offset) || offset < 0 || offset > 1.2) offset = 0.5;
+      offset = Math.max(0, Math.min(1, offset));
+      const boundaryFrac = Math.max(0, Math.min(1, (i - 1 + offset) / denom));
+      cur.endFrac = boundaryFrac;
+      spans.push(cur);
+      cur = { isDay: h.isDay, startIdx: i, endIdx: i, startFrac: boundaryFrac, endFrac: 1 };
+    }
+  }
+  if (cur) {
+    cur.endFrac = 1;
+    spans.push(cur);
+  }
+
+  return { hours, spans };
+}
+
 /**
  * Typical observation validity windows (minutes) by station feed cadence.
  */

@@ -14,6 +14,7 @@ import {
   findFoilingWindows,
   windSpeedToColor,
   buildConsensusHorizon,
+  classifyDaylightHours,
   assessReadingFreshness,
   summarizeNext3Hours,
   classifyCamFreshness,
@@ -595,4 +596,27 @@ test('normalizeWsdotWeatherFeature filters residential CWOP stations and false b
       assert.equal(out.isBridge, tc.expectBridge);
     }
   }
+});
+
+// Verify classifyDaylightHours splits day vs. night spans accurately from daily sunrise/sunset metadata.
+test('classifyDaylightHours classifies winter/summer sunrise-sunset spans and handles fallback', () => {
+  const times = Array.from({ length: 24 }, (_, h) => `2026-12-20T${String(h).padStart(2, '0')}:00`);
+  const daily = [{ date: '2026-12-20', sunrise: '2026-12-20T07:54', sunset: '2026-12-20T16:19' }];
+  const winter = classifyDaylightHours(times, daily);
+  assert.equal(winter.hours[5].isDay, false);
+  assert.equal(winter.hours[8].isDay, true);
+  assert.equal(winter.hours[15].isDay, true);
+  assert.equal(winter.hours[17].isDay, false);
+  assert.equal(winter.spans.length, 3);
+  assert.equal(winter.spans[0].isDay, false);
+  assert.equal(winter.spans[1].isDay, true);
+  assert.equal(winter.spans[2].isDay, false);
+  assert.ok(winter.spans[0].endFrac > 0.3 && winter.spans[0].endFrac < 0.37);
+
+  // Fallback without daily metadata still yields valid day/night spans covering [0..1]
+  const fb = classifyDaylightHours(times, []);
+  assert.equal(fb.spans[0].startFrac, 0);
+  assert.equal(fb.spans[fb.spans.length - 1].endFrac, 1);
+  assert.equal(fb.hours[12].isDay, true);
+  assert.equal(fb.hours[2].isDay, false);
 });

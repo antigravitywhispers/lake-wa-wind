@@ -1195,7 +1195,8 @@ function renderForecast() {
         setTimeout(() => card.classList.remove('just-linked'), 1600);
       }
     },
-    hours
+    hours,
+    fc?.daily || []
   );
 
   // 3. Rated Foiling Windows cards linked directly to W1/W2 markers & 10-day bar above
