@@ -1695,6 +1695,396 @@ a:hover {
   overflow: hidden;
 }
 
+/* ---------- Animated Wind Vector Simulation Map ---------- */
+
+.wind-sim-shell {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #102432;
+  max-width: 660px;
+  margin: 0 auto;
+}
+
+.wind-scale-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  min-height: 24px;
+  color: #ffffff;
+  font-size: 0.69rem;
+  font-weight: 800;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  gap: 4px;
+}
+
+.wind-scale-unit {
+  opacity: 0.92;
+  font-size: 0.65rem;
+  text-transform: lowercase;
+}
+
+.wind-scale-tick {
+  text-align: center;
+}
+
+.wind-sim-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 520 / 430;
+  background: #1b3140;
+  overflow: hidden;
+  margin: 0 auto;
+}
+
+#toggleWindSimBtn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wind-sim-stage.sim-off {
+  background: var(--surface-raised);
+}
+
+.wind-sim-base-svg,
+.wind-sim-heatmap,
+.wind-sim-particles,
+.wind-sim-markers-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.wind-sim-heatmap,
+.wind-sim-particles {
+  pointer-events: none;
+}
+
+.wind-sim-stage.sim-off .wind-sim-heatmap,
+.wind-sim-stage.sim-off .wind-sim-particles {
+  display: none;
+}
+
+.wind-sim-markers-svg {
+  pointer-events: none;
+}
+
+.wind-sim-markers-svg .map-station {
+  pointer-events: all;
+}
+
+.wind-sim-stage:not(.sim-off) .map-land {
+  fill: #243947;
+}
+
+.wind-sim-stage:not(.sim-off) .map-water {
+  fill: #1b4b63;
+  stroke: rgba(186, 230, 253, 0.55);
+  stroke-width: 1.5;
+}
+
+.wind-sim-stage:not(.sim-off) .map-water-sound {
+  fill: #1d4459;
+  stroke: rgba(186, 230, 253, 0.42);
+  stroke-width: 1.1;
+  opacity: 0.92;
+}
+
+.wind-sim-stage:not(.sim-off) .map-island {
+  fill: #284252;
+  stroke: rgba(186, 230, 253, 0.5);
+  stroke-width: 1.2;
+}
+
+.wind-sim-stage:not(.sim-off) .map-bridge {
+  stroke: rgba(241, 245, 249, 0.65);
+  stroke-width: 2;
+}
+
+.wind-sim-stage:not(.sim-off) .map-city,
+.wind-sim-stage:not(.sim-off) .map-island-lbl,
+.wind-sim-stage:not(.sim-off) .map-spot-lbl {
+  fill: rgba(241, 245, 249, 0.9);
+  paint-order: stroke;
+  stroke: rgba(8, 20, 30, 0.72);
+  stroke-width: 2.2px;
+  stroke-linejoin: round;
+}
+
+.map-pill-bg.sim-pill {
+  fill: rgba(11, 24, 34, 0.84);
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.42));
+}
+
+.map-station.selected .map-pill-bg.sim-pill {
+  fill: rgba(12, 38, 54, 0.96);
+}
+
+.map-pill-name.sim-pill-name {
+  fill: #cbd5e1;
+}
+
+.wind-sim-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(10, 22, 32, 0.82);
+  color: #f1f7fb;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  font-size: 0.69rem;
+  font-weight: 700;
+  pointer-events: none;
+  max-width: calc(100% - 56px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wind-sim-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.wind-sim-badge.past .wind-sim-badge-dot {
+  background: #818cf8;
+}
+
+.wind-sim-badge.forecast .wind-sim-badge-dot {
+  background: #38bdf8;
+}
+
+.wind-sim-badge-spd {
+  color: #bae6fd;
+  font-weight: 800;
+}
+
+.wind-sim-play-btn {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: rgba(13, 30, 44, 0.86);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.36);
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.wind-sim-play-btn:hover {
+  background: rgba(16, 185, 129, 0.92);
+  border-color: #ffffff;
+  transform: scale(1.05);
+}
+
+.wind-sim-play-btn.playing {
+  background: #10b981;
+  color: #06211c;
+  border-color: #a7f3d0;
+}
+
+.wind-sim-timeline {
+  background: #132836;
+  color: #e6f1f8;
+  padding: 10px 10px 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wind-sim-time-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.wind-sim-time-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+}
+
+.wind-sim-date {
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.wind-sim-kind-tag {
+  font-size: 0.65rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+}
+
+.wind-sim-kind-tag.live {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.wind-sim-kind-tag.past {
+  background: rgba(129, 140, 248, 0.22);
+  color: #c7d2fe;
+}
+
+.wind-sim-model-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wind-sim-model-btn {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.wind-sim-model-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.wind-sim-model-btn.active {
+  background: #22d3ee;
+  border-color: #22d3ee;
+  color: #06212c;
+}
+
+.wind-sim-slider-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wind-sim-range {
+  flex: 1 1 180px;
+  min-width: 140px;
+  accent-color: #10b981;
+  height: 6px;
+}
+
+.wind-sim-quick-jumps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.wind-sim-jump-btn {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #d8e6f0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.wind-sim-jump-btn.active {
+  background: #10b981;
+  border-color: #10b981;
+  color: #05201a;
+}
+
+.wind-sim-hours {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.wind-sim-hour-chip {
+  flex: 0 0 auto;
+  min-width: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 5px 3px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.wind-sim-hour-chip:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.wind-sim-hour-chip.live {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.wind-sim-hour-chip.active {
+  background: #10b981;
+  border-color: #6ee7b7;
+  color: #041d17;
+}
+
+.wind-sim-hour-day {
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  opacity: 0.78;
+  line-height: 1;
+}
+
+.wind-sim-hour-lbl {
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.wind-sim-hour-bar {
+  width: 28px;
+  height: 4px;
+  border-radius: 999px;
+  margin-top: 2px;
+}
+
+.wind-sim-hour-chip.active .wind-sim-hour-bar {
+  box-shadow: 0 0 0 1px rgba(4, 29, 23, 0.45);
+}
+
 .lake-map-svg {
   width: 100%;
   max-height: 460px;

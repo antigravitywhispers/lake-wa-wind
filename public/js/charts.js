@@ -5,6 +5,9 @@ import {
   windFlowRotationDeg,
   classifyWindTier,
   findClosestHistoryPoint,
+  windSpeedToColor,
+  WIND_COLOR_STOPS,
+  sampleWindField,
   MPH_TO_KT,
   MPH_TO_KPH,
 } from './wind-engine.js';
@@ -1296,4 +1299,822 @@ export function renderStationMap(container, stations = [], unit = 'mph', selecte
       });
     });
   }
+}
+
+/* ==========================================================================
+   Animated Lake Washington Wind Vector Simulation Map (Past + Live + Forecast)
+   Layered SVG Geography + Canvas Heatmap + 60fps Streamline Particles + Timeline
+   ========================================================================== */
+
+const SIM_MAP_BOUNDS = {
+  minLat: 47.438,
+  maxLat: 47.782,
+  minLon: -122.385,
+  maxLon: -122.155,
+  W: 520,
+  H: 430,
+  padX: 16,
+  padY: 18,
+};
+
+function simProj(lat, lon) {
+  const { minLat, maxLat, minLon, maxLon, W, H, padX, padY } = SIM_MAP_BOUNDS;
+  const mapW = W - padX * 2;
+  const mapH = H - padY * 2;
+  return [
+    padX + ((lon - minLon) / (maxLon - minLon)) * mapW,
+    padY + ((maxLat - lat) / (maxLat - minLat)) * mapH,
+  ];
+}
+
+function simUnproj(x, y) {
+  const { minLat, maxLat, minLon, maxLon, W, H, padX, padY } = SIM_MAP_BOUNDS;
+  const mapW = W - padX * 2;
+  const mapH = H - padY * 2;
+  const lon = minLon + ((x - padX) / mapW) * (maxLon - minLon);
+  const lat = maxLat - ((y - padY) / mapH) * (maxLat - minLat);
+  return [lat, lon];
+}
+
+function simPointsAttr(coords) {
+  return coords
+    .map(([lat, lon]) => {
+      const [x, y] = simProj(lat, lon);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+}
+
+function formatScrubberHour(frame) {
+  if (!frame) return '';
+  if (frame.kind === 'live') return 'LIVE';
+  const d = new Date(frame.ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const h = d.getHours();
+  if (h === 0) return '12a';
+  if (h === 12) return '12p';
+  return h > 12 ? `${h - 12}p` : `${h}a`;
+}
+
+function formatScrubberDateTime(frame) {
+  if (!frame) return '';
+  const d = new Date(frame.ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const wd = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  const tm = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: frame.kind === 'live' ? '2-digit' : undefined });
+  return `${wd} · ${tm}`;
+}
+
+function buildStationMarkersSvg(stations = [], unit = 'mph', selectedKey = null, simEnabled = true) {
+  const { minLat, maxLat, minLon, maxLon, W, H, padY } = SIM_MAP_BOUNDS;
+  const withCoords = (stations || []).filter((s) => s.lat != null && s.lon != null);
+  const withWind = withCoords.filter((s) => s.windMph != null);
+  let valid = withWind.length ? withWind : withCoords;
+  if (valid.length > 10) {
+    const primary = valid.filter((s) => s.onLake || !/wsdot roadway/i.test(s.sub || ''));
+    const extras = valid.filter((s) => !primary.includes(s));
+    valid = [...primary, ...extras].slice(0, 10);
+  }
+  const placed = valid.map((st, idx) => {
+    const isNorthOffMap = st.lat > maxLat - 0.008;
+    const rawLat = Math.max(minLat + 0.006, Math.min(maxLat - 0.012, st.lat));
+    const rawLon = Math.max(minLon + 0.015, Math.min(maxLon - 0.015, st.lon));
+    const [ax, ay] = simProj(rawLat, rawLon);
+    return {
+      st,
+      key: st.key || st.name,
+      idx,
+      isNorthOffMap,
+      ax,
+      ay,
+      bx: isNorthOffMap ? Math.max(ax, 275) : ax,
+      by: isNorthOffMap ? padY + 32 : ay,
+    };
+  });
+
+  for (const p of placed) {
+    if (/buoy/i.test(p.st.name)) {
+      p.bx += 48;
+      p.by += 10;
+    } else if (/520/i.test(p.st.name)) {
+      p.bx -= 34;
+      p.by -= 12;
+    } else if (/i-90|hadley/i.test(p.st.name)) {
+      p.bx -= 34;
+      p.by += 10;
+    }
+  }
+
+  for (let pass = 0; pass < 8; pass++) {
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i];
+        const b = placed[j];
+        const dx = b.bx - a.bx;
+        const dy = b.by - a.by;
+        const minDx = 96;
+        const minDy = 36;
+        if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+          const pushY = (minDy - Math.abs(dy)) / 2 + 2;
+          if (dy >= 0) {
+            a.by -= pushY;
+            b.by += pushY;
+          } else {
+            a.by += pushY;
+            b.by -= pushY;
+          }
+        }
+      }
+    }
+  }
+
+  for (const p of placed) {
+    p.bx = Math.max(54, Math.min(W - 54, p.bx));
+    // Keep clear of top-left status badge and bottom-left Play button
+    const topSafe = p.bx < 260 ? 58 : 34;
+    p.by = Math.max(topSafe, Math.min(H - 36, p.by));
+  }
+
+  const unitLbl = formatUnitLabel(unit);
+  const svg = placed
+    .map((p) => {
+      const { st, key, ax, ay, bx, by, isNorthOffMap } = p;
+      const col = simEnabled
+        ? windSpeedToColor(st.windMph).hex
+        : TIER_HEX[classifyWindTier(st.windMph, st.gustMph).tier] || '#64748b';
+      const spd = formatSpeed(st.windMph, unit, 0);
+      const gst = st.gustMph != null ? `G${formatSpeed(st.gustMph, unit, 0)}` : '';
+      const rot = windFlowRotationDeg(st.dirDeg);
+      const lbl = shortStationLabel(st);
+      const isSelected = selectedKey === key;
+      const moved = Math.hypot(bx - ax, by - ay) > 12;
+
+      return `
+        <g class="map-station ${isSelected ? 'selected' : ''}" data-map-station="${p.idx}">
+          ${
+            moved && !isNorthOffMap
+              ? `<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="${col}" stroke-width="1.3" stroke-dasharray="2 2" opacity="0.82" />`
+              : ''
+          }
+          ${
+            !isNorthOffMap
+              ? `<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="4" fill="${col}" stroke="#ffffff" stroke-width="1.6" />`
+              : ''
+          }
+          <g transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
+            <rect x="-46" y="-15" width="92" height="30" rx="10" class="map-pill-bg ${simEnabled ? 'sim-pill' : ''}" stroke="${col}" stroke-width="${isSelected ? '2.6' : '1.6'}" />
+            <circle cx="-30" cy="0" r="10" fill="${col}" />
+            ${
+              st.dirDeg != null
+                ? `<g transform="translate(-30, 0) rotate(${rot})">
+                     <path d="M0 -6 L4.3 5 L0 2.5 L-4.3 5 Z" fill="#ffffff" />
+                   </g>`
+                : `<circle cx="-30" cy="0" r="2.5" fill="#ffffff" />`
+            }
+            <text x="-15" y="-1.5" class="map-pill-spd ${simEnabled ? 'sim-pill-spd' : ''}" fill="${simEnabled ? '#ffffff' : col}">${spd}${gst ? ` ${gst}` : ` ${unitLbl}`}</text>
+            <text x="-15" y="10" class="map-pill-name ${simEnabled ? 'sim-pill-name' : ''}">${lbl}</text>
+          </g>
+        </g>
+      `;
+    })
+    .join('');
+
+  return { svg, placed };
+}
+
+/**
+ * Create a reusable animated Wind Vector Simulation Map controller (Past + Live + Forecast).
+ * Reuses its DOM & canvases across timeline scrubs so 60fps streamlines and playback stay butter-smooth.
+ */
+export function createWindVectorMap(container) {
+  const { W, H } = SIM_MAP_BOUNDS;
+  const GRID_W = 36;
+  const GRID_H = 30;
+  const HEAT_W = 52;
+  const HEAT_H = 43;
+  const PARTICLE_COUNT = 210;
+
+  let mounted = false;
+  let simEnabled = true;
+  let isVisible = true;
+  let isPlaying = false;
+  let rafId = null;
+  let playTimer = null;
+  let lastTickMs = 0;
+
+  let currentTimeline = { frames: [], liveIndex: 0 };
+  let currentIdx = 0;
+  let currentUnit = 'mph';
+  let currentModelKey = 'consensus';
+  let currentSelectedKey = null;
+  let currentPlaced = [];
+  let callbacks = {};
+
+  // Precomputed bilinear vector grid for O(1) particle lookup per animation frame
+  let gridU = new Float32Array(GRID_W * GRID_H);
+  let gridV = new Float32Array(GRID_W * GRID_H);
+  let gridSpd = new Float32Array(GRID_W * GRID_H);
+
+  // Offscreen heatmap canvas (rebuilt ONLY on frame change, never per animation frame)
+  const heatOff = document.createElement('canvas');
+  heatOff.width = HEAT_W;
+  heatOff.height = HEAT_H;
+  const heatOffCtx = heatOff.getContext('2d');
+
+  // Particle pool
+  const particles = Array.from({ length: PARTICLE_COUNT }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    age: Math.floor(Math.random() * 44),
+    maxAge: 24 + Math.floor(Math.random() * 28),
+  }));
+
+  let scaleBarEl = null;
+  let stageEl = null;
+  let heatCanvas = null;
+  let heatCtx = null;
+  let partCanvas = null;
+  let partCtx = null;
+  let markersSvgEl = null;
+  let statusBadgeEl = null;
+  let playBtnEl = null;
+  let timelineEl = null;
+
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function buildBaseGeographySvg() {
+    const [b520x1, b520y1] = simProj(47.640, -122.278);
+    const [b520x2, b520y2] = simProj(47.639, -122.233);
+    const [b90x1, b90y1] = simProj(47.590, -122.286);
+    const [b90x2, b90y2] = simProj(47.590, -122.240);
+    const [b90ex1, b90ey1] = simProj(47.584, -122.214);
+    const [b90ex2, b90ey2] = simProj(47.581, -122.199);
+
+    const landmarks = [
+      { text: 'SHORELINE', lat: 47.748, lon: -122.338, cls: 'map-city' },
+      { text: 'SEATTLE', lat: 47.658, lon: -122.342, cls: 'map-city' },
+      { text: 'KIRKLAND', lat: 47.680, lon: -122.186, cls: 'map-city' },
+      { text: 'BELLEVUE', lat: 47.614, lon: -122.185, cls: 'map-city' },
+      { text: 'MERCER IS.', lat: 47.562, lon: -122.230, cls: 'map-island-lbl' },
+      { text: 'RENTON', lat: 47.482, lon: -122.188, cls: 'map-city' },
+      { text: 'SEATAC', lat: 47.456, lon: -122.332, cls: 'map-spot-lbl' },
+      { text: 'Newcastle', lat: 47.542, lon: -122.186, cls: 'map-spot-lbl' },
+    ];
+
+    return `
+      <svg viewBox="0 0 ${W} ${H}" class="wind-sim-base-svg" aria-hidden="true">
+        <rect x="0" y="0" width="${W}" height="${H}" class="map-land" />
+        <polygon points="${simPointsAttr(PUGET_SOUND_POLY)}" class="map-water-sound" />
+        <polygon points="${simPointsAttr(LAKE_UNION_POLY)}" class="map-water" />
+        <polygon points="${simPointsAttr(LAKE_WA_POLY)}" class="map-water" />
+        <polygon points="${simPointsAttr(MERCER_ISLAND_POLY)}" class="map-island" />
+        <line x1="${b520x1.toFixed(1)}" y1="${b520y1.toFixed(1)}" x2="${b520x2.toFixed(1)}" y2="${b520y2.toFixed(1)}" class="map-bridge" />
+        <line x1="${b90x1.toFixed(1)}" y1="${b90y1.toFixed(1)}" x2="${b90x2.toFixed(1)}" y2="${b90y2.toFixed(1)}" class="map-bridge" />
+        <line x1="${b90ex1.toFixed(1)}" y1="${b90ey1.toFixed(1)}" x2="${b90ex2.toFixed(1)}" y2="${b90ey2.toFixed(1)}" class="map-bridge" />
+        ${landmarks
+          .map((lm) => {
+            const [x, y] = simProj(lm.lat, lm.lon);
+            return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" class="${lm.cls}">${lm.text}</text>`;
+          })
+          .join('')}
+        <g transform="translate(${W - 24}, 24)">
+          <circle r="12" class="map-compass-bg" />
+          <path d="M0 -7.5 L3.2 2.8 L0 0.8 L-3.2 2.8 Z" fill="var(--accent)" />
+          <text y="9.5" text-anchor="middle" class="map-compass-n">N</text>
+        </g>
+      </svg>
+    `;
+  }
+
+  function renderScaleBar() {
+    if (!scaleBarEl) return;
+    const maxMph = 40;
+    const stopsCss = WIND_COLOR_STOPS.map(
+      (s) => `rgb(${s.r},${s.g},${s.b}) ${Math.min(100, (s.mph / maxMph) * 100).toFixed(1)}%`
+    ).join(', ');
+    const ticks = [0, 5, 10, 15, 20, 25, 30, 40];
+    const unitLbl = formatUnitLabel(currentUnit);
+    scaleBarEl.style.background = `linear-gradient(90deg, ${stopsCss})`;
+    scaleBarEl.innerHTML = `
+      <span class="wind-scale-unit mono">${unitLbl}</span>
+      ${ticks.map((v) => `<span class="wind-scale-tick mono">${formatSpeed(v, currentUnit, 0)}</span>`).join('')}
+    `;
+  }
+
+  function mountIfNeeded() {
+    if (mounted || !container) return;
+    container.innerHTML = `
+      <div class="wind-sim-shell">
+        <div class="wind-scale-bar" aria-label="Wind speed color scale"></div>
+        <div class="wind-sim-stage" role="region" aria-label="Lake Washington animated wind vector map">
+          ${buildBaseGeographySvg()}
+          <canvas class="wind-sim-heatmap" width="${W}" height="${H}"></canvas>
+          <canvas class="wind-sim-particles" width="${W}" height="${H}"></canvas>
+          <svg viewBox="0 0 ${W} ${H}" class="wind-sim-markers-svg"></svg>
+          <div class="wind-sim-badge mono"></div>
+          <button type="button" class="wind-sim-play-btn" aria-label="Play wind timeline animation" title="Play / Pause wind simulation">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+        </div>
+        <div class="wind-sim-timeline"></div>
+      </div>
+    `;
+
+    scaleBarEl = container.querySelector('.wind-scale-bar');
+    stageEl = container.querySelector('.wind-sim-stage');
+    heatCanvas = container.querySelector('.wind-sim-heatmap');
+    partCanvas = container.querySelector('.wind-sim-particles');
+    markersSvgEl = container.querySelector('.wind-sim-markers-svg');
+    statusBadgeEl = container.querySelector('.wind-sim-badge');
+    playBtnEl = container.querySelector('.wind-sim-play-btn');
+    timelineEl = container.querySelector('.wind-sim-timeline');
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    heatCanvas.width = W;
+    heatCanvas.height = H;
+    heatCtx = heatCanvas.getContext('2d');
+
+    partCanvas.width = Math.round(W * dpr);
+    partCanvas.height = Math.round(H * dpr);
+    partCtx = partCanvas.getContext('2d');
+    partCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    playBtnEl.addEventListener('click', () => {
+      setPlaying(!isPlaying);
+    });
+
+    markersSvgEl.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-map-station]');
+      if (!target) return;
+      const idx = Number(target.dataset.mapStation);
+      const item = currentPlaced[idx];
+      if (item && typeof callbacks.onSelectStation === 'function') {
+        callbacks.onSelectStation(item.st);
+      }
+    });
+
+    document.addEventListener('visibilitychange', syncAnimationLoop);
+    mounted = true;
+  }
+
+  function rebuildFieldGrid(fieldPoints) {
+    // 1. Precompute velocity lookup grid (36x30)
+    for (let gy = 0; gy < GRID_H; gy++) {
+      const y = (gy / (GRID_H - 1)) * H;
+      for (let gx = 0; gx < GRID_W; gx++) {
+        const x = (gx / (GRID_W - 1)) * W;
+        const [lat, lon] = simUnproj(x, y);
+        const s = sampleWindField(fieldPoints, lat, lon);
+        const idx = gy * GRID_W + gx;
+        gridU[idx] = s.u;
+        gridV[idx] = s.v;
+        gridSpd[idx] = s.windMph;
+      }
+    }
+
+    // 2. Render smooth wind-speed color field onto offscreen 52x43 canvas & upscale once
+    if (heatCtx && heatOffCtx) {
+      if (!simEnabled || !fieldPoints || !fieldPoints.length) {
+        heatCtx.clearRect(0, 0, W, H);
+      } else {
+        const img = heatOffCtx.createImageData(HEAT_W, HEAT_H);
+        const buf = img.data;
+        for (let hy = 0; hy < HEAT_H; hy++) {
+          const y = ((hy + 0.5) / HEAT_H) * H;
+          for (let hx = 0; hx < HEAT_W; hx++) {
+            const x = ((hx + 0.5) / HEAT_W) * W;
+            const [lat, lon] = simUnproj(x, y);
+            const s = sampleWindField(fieldPoints, lat, lon);
+            const col = windSpeedToColor(s.windMph);
+            const pIdx = (hy * HEAT_W + hx) * 4;
+            buf[pIdx] = col.r;
+            buf[pIdx + 1] = col.g;
+            buf[pIdx + 2] = col.b;
+            // Balanced Windy-style translucent wash so shorelines & city labels stay crisp underneath
+            const alpha = Math.round((0.40 + Math.min(0.24, s.windMph * 0.008)) * 255);
+            buf[pIdx + 3] = alpha;
+          }
+        }
+        heatOffCtx.putImageData(img, 0, 0);
+        heatCtx.clearRect(0, 0, W, H);
+        heatCtx.imageSmoothingEnabled = true;
+        heatCtx.drawImage(heatOff, 0, 0, W, H);
+      }
+    }
+
+    // For reduced motion, draw a crisp single static streamline frame instead of looping
+    if (simEnabled && prefersReducedMotion() && partCtx) {
+      partCtx.clearRect(0, 0, W, H);
+      for (let step = 0; step < 16; step++) {
+        stepParticles(1 / 60);
+      }
+    }
+  }
+
+  function sampleGrid(x, y) {
+    const fx = Math.max(0, Math.min(GRID_W - 1.001, (x / W) * (GRID_W - 1)));
+    const fy = Math.max(0, Math.min(GRID_H - 1.001, (y / H) * (GRID_H - 1)));
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const i00 = y0 * GRID_W + x0;
+    const i10 = i00 + 1;
+    const i01 = i00 + GRID_W;
+    const i11 = i01 + 1;
+
+    const u =
+      (gridU[i00] * (1 - tx) + gridU[i10] * tx) * (1 - ty) +
+      (gridU[i01] * (1 - tx) + gridU[i11] * tx) * ty;
+    const v =
+      (gridV[i00] * (1 - tx) + gridV[i10] * tx) * (1 - ty) +
+      (gridV[i01] * (1 - tx) + gridV[i11] * tx) * ty;
+    const spd =
+      (gridSpd[i00] * (1 - tx) + gridSpd[i10] * tx) * (1 - ty) +
+      (gridSpd[i01] * (1 - tx) + gridSpd[i11] * tx) * ty;
+    return { u, v, spd };
+  }
+
+  function resetParticle(p) {
+    p.x = Math.random() * W;
+    p.y = Math.random() * H;
+    p.age = 0;
+    p.maxAge = 24 + Math.floor(Math.random() * 28);
+  }
+
+  function stepParticles(dtSec) {
+    if (!partCtx || !simEnabled) return;
+    // Gently fade existing white streaks to transparent without darkening underlying map
+    partCtx.save();
+    partCtx.globalCompositeOperation = 'destination-in';
+    partCtx.fillStyle = 'rgba(0, 0, 0, 0.79)';
+    partCtx.fillRect(0, 0, W, H);
+    partCtx.restore();
+
+    partCtx.lineCap = 'round';
+    const dtScale = Math.min(2.2, Math.max(0.5, dtSec * 60));
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      if (p.age >= p.maxAge || p.x < -8 || p.x > W + 8 || p.y < -8 || p.y > H + 8) {
+        resetParticle(p);
+      }
+      const { u, v, spd } = sampleGrid(p.x, p.y);
+      // Scale speed smoothly so 3 mph drifts gently and 22 mph flows briskly in crisp short wisps
+      const velScale = (0.11 + Math.min(0.75, spd * 0.026)) * dtScale;
+      const dx = u * velScale;
+      const dy = -v * velScale; // Canvas y points down; geographic v points North (up)
+      const nx = p.x + dx;
+      const ny = p.y + dy;
+
+      const lifeFrac = p.age / p.maxAge;
+      const envelope = Math.sin(lifeFrac * Math.PI);
+      const alpha = Math.min(0.88, (0.34 + Math.min(0.46, spd * 0.022)) * envelope);
+
+      if (Math.hypot(dx, dy) > 0.04) {
+        partCtx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+        partCtx.lineWidth = spd >= 16 ? 1.55 : 1.2;
+        partCtx.beginPath();
+        partCtx.moveTo(p.x, p.y);
+        partCtx.lineTo(nx, ny);
+        partCtx.stroke();
+      }
+      p.x = nx;
+      p.y = ny;
+      p.age += 1;
+    }
+  }
+
+  function tick(ts) {
+    if (!simEnabled || !isVisible || document.hidden || prefersReducedMotion()) {
+      rafId = null;
+      return;
+    }
+    const dtSec = lastTickMs ? Math.min(0.08, (ts - lastTickMs) / 1000) : 1 / 60;
+    lastTickMs = ts;
+    stepParticles(dtSec);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function syncAnimationLoop() {
+    const shouldRun = mounted && simEnabled && isVisible && !document.hidden && !prefersReducedMotion();
+    if (shouldRun && !rafId) {
+      lastTickMs = 0;
+      rafId = requestAnimationFrame(tick);
+    } else if (!shouldRun && rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if ((!simEnabled || !currentTimeline.frames.length) && partCtx) {
+      partCtx.clearRect(0, 0, W, H);
+    }
+  }
+
+  function syncPlayButton() {
+    if (!playBtnEl) return;
+    playBtnEl.classList.toggle('playing', isPlaying);
+    playBtnEl.setAttribute('aria-label', isPlaying ? 'Pause wind timeline animation' : 'Play wind timeline animation');
+    playBtnEl.innerHTML = isPlaying
+      ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+  }
+
+  function setPlaying(nextPlay) {
+    const frames = currentTimeline.frames || [];
+    isPlaying = Boolean(nextPlay) && frames.length > 1;
+    if (playTimer) {
+      clearInterval(playTimer);
+      playTimer = null;
+    }
+    if (isPlaying) {
+      playTimer = setInterval(() => {
+        if (!isVisible || document.hidden) return;
+        const total = currentTimeline.frames.length;
+        if (!total) return;
+        const nextIdx = (currentIdx + 1) % total;
+        selectFrame(nextIdx, true);
+      }, 950);
+    }
+    syncPlayButton();
+  }
+
+  let timelineSignature = '';
+
+  function syncTimelineSelection() {
+    if (!timelineEl) return;
+    const frames = currentTimeline.frames || [];
+    const activeFrame = frames[currentIdx] || frames[0];
+    if (!activeFrame) return;
+    const liveIdx = currentTimeline.liveIndex ?? 0;
+
+    const dateEl = timelineEl.querySelector('.wind-sim-date');
+    if (dateEl) dateEl.textContent = formatScrubberDateTime(activeFrame);
+
+    const kindEl = timelineEl.querySelector('.wind-sim-kind-tag');
+    if (kindEl) {
+      kindEl.className = `wind-sim-kind-tag ${activeFrame.kind}`;
+      kindEl.textContent =
+        activeFrame.kind === 'past' ? 'Observed' : activeFrame.kind === 'live' ? 'Live' : 'Forecast';
+    }
+
+    const rangeEl = timelineEl.querySelector('.wind-sim-range');
+    if (rangeEl && Number(rangeEl.value) !== currentIdx) {
+      rangeEl.value = String(currentIdx);
+    }
+
+    timelineEl.querySelectorAll('[data-sim-idx]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.simIdx) === currentIdx);
+    });
+
+    timelineEl.querySelectorAll('[data-sim-jump]').forEach((btn) => {
+      const kind = btn.dataset.simJumpKind;
+      const isAct =
+        (kind === 'past' && currentIdx < liveIdx) ||
+        (kind === 'live' && currentIdx === liveIdx) ||
+        (kind === 'f12' && currentIdx === Number(btn.dataset.simJump)) ||
+        (kind === 'f24' && currentIdx === Number(btn.dataset.simJump));
+      btn.classList.toggle('active', isAct);
+    });
+
+    timelineEl.querySelectorAll('[data-sim-model]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.simModel === currentModelKey);
+    });
+
+    // Keep the active hour pill visible inside the horizontal strip without scrolling the whole page
+    const strip = timelineEl.querySelector('.wind-sim-hours');
+    const activeChip = strip?.querySelector('.wind-sim-hour-chip.active');
+    if (strip && activeChip) {
+      const targetLeft = activeChip.offsetLeft - strip.clientWidth / 2 + activeChip.clientWidth / 2;
+      strip.scrollLeft = Math.max(0, targetLeft);
+    }
+  }
+
+  function renderTimelineControls() {
+    if (!timelineEl) return;
+    const frames = currentTimeline.frames || [];
+    if (!frames.length) {
+      timelineEl.innerHTML = '';
+      timelineSignature = '';
+      return;
+    }
+    const sig = `${frames.length}|${frames[0]?.ts}|${frames[frames.length - 1]?.ts}|${currentUnit}|${currentModelKey}|${frames.map((f) => Math.round(f.summaryWindMph || 0)).join(',')}`;
+    if (sig === timelineSignature) {
+      syncTimelineSelection();
+      return;
+    }
+    timelineSignature = sig;
+
+    const activeFrame = frames[currentIdx] || frames[0];
+    const liveIdx = currentTimeline.liveIndex ?? 0;
+
+    const modelOptions = [
+      { key: 'consensus', label: 'Consensus' },
+      { key: 'hrrr', label: 'HRRR' },
+      { key: 'ecmwf', label: 'ECMWF' },
+      { key: 'gfs', label: 'GFS' },
+      { key: 'hrdps', label: 'HRDPS' },
+    ];
+
+    let lastDayNum = null;
+    const hourChipsHtml = frames
+      .map((f, idx) => {
+        const d = new Date(f.ts);
+        const dayNum = d.getDate();
+        const showDay = idx === 0 || dayNum !== lastDayNum;
+        lastDayNum = dayNum;
+        const dayStr = showDay ? d.toLocaleDateString('en-US', { weekday: 'short' }) : '';
+        const col = windSpeedToColor(f.summaryWindMph).hex;
+        const isActive = idx === currentIdx;
+        return `
+          <button
+            type="button"
+            class="wind-sim-hour-chip ${f.kind} ${isActive ? 'active' : ''}"
+            data-sim-idx="${idx}"
+            title="${formatScrubberDateTime(f)} · ${formatSpeed(f.summaryWindMph, currentUnit, 0)} ${formatUnitLabel(currentUnit)}"
+          >
+            <span class="wind-sim-hour-day">${dayStr || '&nbsp;'}</span>
+            <span class="wind-sim-hour-lbl mono">${formatScrubberHour(f)}</span>
+            <span class="wind-sim-hour-bar" style="background:${col}"></span>
+          </button>
+        `;
+      })
+      .join('');
+
+    const jumpButtons = [
+      { kind: 'past', label: 'Past -6h', idx: 0, active: currentIdx < liveIdx },
+      { kind: 'live', label: 'Live Now', idx: liveIdx, active: currentIdx === liveIdx },
+      { kind: 'f12', label: '+12h', idx: Math.min(frames.length - 1, liveIdx + 12), active: false },
+      { kind: 'f24', label: '+24h', idx: Math.min(frames.length - 1, liveIdx + 24), active: false },
+    ];
+
+    timelineEl.innerHTML = `
+      <div class="wind-sim-time-head">
+        <div class="wind-sim-time-now">
+          <strong class="wind-sim-date">${formatScrubberDateTime(activeFrame)}</strong>
+          <span class="wind-sim-kind-tag ${activeFrame.kind}">${activeFrame.kind === 'past' ? 'Observed' : activeFrame.kind === 'live' ? 'Live' : 'Forecast'}</span>
+        </div>
+        <div class="wind-sim-model-row" role="group" aria-label="Forecast wind map model">
+          ${modelOptions
+            .map(
+              (m) =>
+                `<button type="button" class="wind-sim-model-btn ${currentModelKey === m.key ? 'active' : ''}" data-sim-model="${m.key}">${m.label}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="wind-sim-slider-wrap">
+        <input
+          type="range"
+          class="wind-sim-range"
+          min="0"
+          max="${Math.max(0, frames.length - 1)}"
+          step="1"
+          value="${currentIdx}"
+          aria-label="Scrub wind simulation timeline from past 6 hours through 36 hour forecast"
+        />
+        <div class="wind-sim-quick-jumps">
+          ${jumpButtons
+            .map(
+              (j) =>
+                `<button type="button" class="wind-sim-jump-btn ${j.active ? 'active' : ''}" data-sim-jump="${j.idx}" data-sim-jump-kind="${j.kind}">${j.label}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="wind-sim-hours" role="listbox" aria-label="Hourly wind map timeline">
+        ${hourChipsHtml}
+      </div>
+    `;
+
+    const rangeEl = timelineEl.querySelector('.wind-sim-range');
+    if (rangeEl) {
+      rangeEl.addEventListener('input', () => {
+        setPlaying(false);
+        selectFrame(Number(rangeEl.value), true);
+      });
+    }
+
+    timelineEl.querySelectorAll('[data-sim-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setPlaying(false);
+        selectFrame(Number(btn.dataset.simIdx), true);
+      });
+    });
+
+    timelineEl.querySelectorAll('[data-sim-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setPlaying(false);
+        selectFrame(Number(btn.dataset.simJump), true);
+      });
+    });
+
+    timelineEl.querySelectorAll('[data-sim-model]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextModel = btn.dataset.simModel;
+        if (nextModel && nextModel !== currentModelKey && typeof callbacks.onChangeModel === 'function') {
+          callbacks.onChangeModel(nextModel);
+        }
+      });
+    });
+
+    syncTimelineSelection();
+  }
+
+  function renderActiveFrame() {
+    const frames = currentTimeline.frames || [];
+    if (!frames.length || !mounted) return;
+    currentIdx = Math.max(0, Math.min(currentIdx, frames.length - 1));
+    const frame = frames[currentIdx];
+    const unitLbl = formatUnitLabel(currentUnit);
+
+    stageEl?.classList.toggle('sim-off', !simEnabled);
+    renderScaleBar();
+    rebuildFieldGrid(frame.fieldPoints);
+
+    // Update SVG station pills
+    const { svg, placed } = buildStationMarkersSvg(frame.stations, currentUnit, currentSelectedKey, simEnabled);
+    currentPlaced = placed;
+    if (markersSvgEl) markersSvgEl.innerHTML = svg;
+
+    // Update top-left status badge
+    if (statusBadgeEl) {
+      const spdStr = formatSpeed(frame.summaryWindMph, currentUnit, 0);
+      const dirStr = degToCardinal(frame.summaryDirDeg);
+      statusBadgeEl.className = `wind-sim-badge mono ${frame.kind}`;
+      statusBadgeEl.innerHTML = `
+        <span class="wind-sim-badge-dot"></span>
+        <span>${frame.badge}</span>
+        <span class="wind-sim-badge-spd">· ${spdStr} ${unitLbl} ${dirStr}</span>
+      `;
+    }
+
+    renderTimelineControls();
+    syncAnimationLoop();
+  }
+
+  function selectFrame(idx, notify = false) {
+    const frames = currentTimeline.frames || [];
+    if (!frames.length) return;
+    currentIdx = Math.max(0, Math.min(idx, frames.length - 1));
+    renderActiveFrame();
+    if (notify && typeof callbacks.onChangeFrame === 'function') {
+      callbacks.onChangeFrame(currentIdx, frames[currentIdx]);
+    }
+  }
+
+  return {
+    update({
+      timeline,
+      frameIdx,
+      unit = 'mph',
+      modelKey = 'consensus',
+      selectedKey = null,
+      enabled = true,
+      visible = true,
+      onSelectStation = null,
+      onChangeFrame = null,
+      onChangeModel = null,
+    }) {
+      currentTimeline = timeline || { frames: [], liveIndex: 0 };
+      currentUnit = unit;
+      currentModelKey = modelKey;
+      currentSelectedKey = selectedKey;
+      simEnabled = Boolean(enabled);
+      isVisible = Boolean(visible);
+      callbacks = { onSelectStation, onChangeFrame, onChangeModel };
+
+      if (!currentTimeline.frames.length) {
+        if (container) {
+          container.innerHTML = '<div class="empty-state">Waiting for live station coordinates…</div>';
+        }
+        mounted = false;
+        setPlaying(false);
+        syncAnimationLoop();
+        return;
+      }
+
+      mountIfNeeded();
+      if (frameIdx != null) {
+        currentIdx = Math.max(0, Math.min(frameIdx, currentTimeline.frames.length - 1));
+      } else {
+        currentIdx = currentTimeline.liveIndex ?? 0;
+      }
+      renderActiveFrame();
+    },
+    setVisible(nextVis) {
+      isVisible = Boolean(nextVis);
+      if (!isVisible && isPlaying) setPlaying(false);
+      syncAnimationLoop();
+    },
+    setSimEnabled(nextEnabled) {
+      simEnabled = Boolean(nextEnabled);
+      if (mounted) renderActiveFrame();
+    },
+    getActiveFrame() {
+      return currentTimeline.frames?.[currentIdx] || null;
+    },
+  };
 }

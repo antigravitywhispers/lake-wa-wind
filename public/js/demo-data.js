@@ -83,6 +83,46 @@ function buildDemoCamDataUri(title, subtitle, windMph, dirCardinal) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+function generateDemoWindField(nowMs, baseWind, baseGust, baseDir) {
+  const start = new Date(nowMs);
+  start.setMinutes(0, 0, 0);
+  const pad = (n) => String(n).padStart(2, '0');
+  const times = [];
+  // -6h past through +42h forecast (49 hourly steps)
+  for (let offset = -6; offset <= 42; offset++) {
+    const d = new Date(start.getTime() + offset * 3600_000);
+    times.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`);
+  }
+  // Spatial corridor multipliers matching Seattle/Puget Sound/Lake WA/Eastside topography
+  const gridMeta = [
+    { id: 'north-sound', name: 'Shoreline / Edmonds', lat: 47.745, lon: -122.345, mult: 1.08, dirShift: -8 },
+    { id: 'north-lake', name: 'Magnuson / Sand Pt', lat: 47.685, lon: -122.253, mult: 0.96, dirShift: -4 },
+    { id: 'central-lake', name: 'SR-520 / Mid-Lake', lat: 47.640, lon: -122.246, mult: 1.04, dirShift: 0 },
+    { id: 'south-lake', name: 'Renton / South Lake', lat: 47.515, lon: -122.215, mult: 1.06, dirShift: 6 },
+    { id: 'eastside', name: 'Bellevue / Kirkland', lat: 47.620, lon: -122.175, mult: 0.62, dirShift: 14 },
+    { id: 'puget-sound', name: 'Elliott Bay / Sound', lat: 47.605, lon: -122.368, mult: 1.28, dirShift: -10 },
+  ];
+
+  const nodes = gridMeta.map((g, idx) => {
+    const wind = [];
+    const gust = [];
+    const dir = [];
+    for (let i = 0; i < times.length; i++) {
+      const offset = i - 6;
+      const wave = 0.85 + 0.32 * Math.sin(((offset + 2) / 14) * Math.PI + idx * 0.25);
+      const w = Math.max(1.5, Math.round(baseWind * g.mult * wave * 10) / 10);
+      const gu = Math.max(w, Math.round((w + Math.max(1.5, (baseGust - baseWind) * g.mult * 0.85)) * 10) / 10);
+      const dd = Math.round((baseDir + g.dirShift + Math.sin(offset * 0.22 + idx * 0.4) * 14 + 360) % 360);
+      wind.push(w);
+      gust.push(gu);
+      dir.push(dd);
+    }
+    return { id: g.id, name: g.name, lat: g.lat, lon: g.lon, wind, gust, dir };
+  });
+
+  return { ok: true, times, nodes, fetchedAt: new Date(nowMs).toISOString() };
+}
+
 export function buildDemoBundle(scenario = 'southerly') {
   const now = Date.now();
   const isLight = scenario === 'light';
@@ -414,5 +454,6 @@ export function buildDemoBundle(scenario = 'southerly') {
       ],
       fetchedAt: new Date(now).toISOString(),
     },
+    windField: generateDemoWindField(now, baseWind, baseGust, baseDir),
   };
 }

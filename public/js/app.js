@@ -16,6 +16,7 @@ import {
   findMatchingGear,
   buildHistoricalStationSeries,
   findClosestHistoryPoint,
+  buildWindMapTimeline,
   buildFeedCachePayload,
   readFreshFeedCache,
   QUIVER_WINGS,
@@ -31,7 +32,7 @@ import {
   renderTempHistoryChart,
   renderMultiStationHistoryChart,
   renderMultiStationTempChart,
-  renderStationMap,
+  createWindVectorMap,
   MODEL_COLORS,
 } from './charts.js';
 
@@ -82,6 +83,9 @@ const state = {
   forecastWindowStartIdx: 0,
   selectedHourIdx: 0,
   selectedMapStationKey: null,
+  windSimEnabled: true,
+  windSimFrameIdx: null,
+  windSimModel: 'consensus',
   historyHours: 12,
   historyEnabledStations: null,
   historySelectedTs: null,
@@ -100,11 +104,13 @@ const state = {
     wsdot: null,
     stations: null,
     forecast: null,
+    windField: null,
   },
 };
 
 let camTimer = null;
 let camBadgeTimer = null;
+let windMapCtrl = null;
 
 // Per-camera client-side cache: preserves previous loaded image until new frame finishes loading
 const camImageCache = new Map();
@@ -241,6 +247,7 @@ async function loadAllData({ forceDemo = false } = {}) {
     { key: 'wsdot', url: '/api/wsdot', timeout: 9000, retries: 0 },
     { key: 'stations', url: '/api/stations', timeout: 9000, retries: 0 },
     { key: 'forecast', url: `/api/forecast?spot=${encodeURIComponent(state.spot)}`, timeout: 9000, retries: 0 },
+    { key: 'windField', url: '/api/wind-field', timeout: 9000, retries: 0 },
   ];
 
   let anyLive = false;
@@ -328,8 +335,11 @@ function applyDemoDataSync(scenario, reasonText) {
     wsdot: demo.wsdot,
     stations: demo.stations,
     forecast: demo.forecast,
+    windField: demo.windField || null,
     kirklandCam: demo.kirklandCam || null,
   };
+  state.windSimFrameIdx = null;
+  state.forecastWindowStartIdx = 0;
   $('demoReason').textContent = reasonText;
   $('demoBanner').classList.remove('hidden');
   document.querySelectorAll('[data-scenario]').forEach((btn) => {
@@ -404,6 +414,8 @@ function renderForEndpoint(key) {
   if (key === 'forecast') {
     renderHeroAndStations();
     renderForecast();
+  } else if (key === 'windField') {
+    renderHeroAndStations();
   } else if (key === 'ssp' || key === 'wsdot') {
     renderHeroAndStations();
     renderCams();
@@ -611,39 +623,50 @@ function renderHeroAndStations() {
 
   combined.sort((a, b) => (b.lat || 0) - (a.lat || 0));
 
-  // Interactive Lake Washington Live Wind Map
+  // Interactive Animated Lake Washington Wind Vector Map (Past + Live + Forecast)
   const mapSelectedBar = $('mapSelectedBar');
-  const renderMapAndBar = () => {
-    renderStationMap(
-      $('stationMapWrap'),
-      combined,
-      state.unit,
-      state.selectedMapStationKey,
-      (st) => {
-        state.selectedMapStationKey =
-          state.selectedMapStationKey === st.key ? null : st.key;
-        renderMapAndBar();
-      }
-    );
+  if (!windMapCtrl && $('stationMapWrap')) {
+    windMapCtrl = createWindVectorMap($('stationMapWrap'));
+  }
 
-    const selSt = combined.find((s) => s.key === state.selectedMapStationKey);
+  const timeline = buildWindMapTimeline({
+    combinedStations: combined,
+    buoy,
+    ssp,
+    wsdot,
+    stations,
+    forecast: state.data.forecast,
+    windField: state.data.windField,
+    modelKey: state.windSimModel,
+    pastHours: 6,
+    forecastHours: 36,
+  });
+
+  if (state.windSimFrameIdx == null || state.windSimFrameIdx >= timeline.frames.length) {
+    state.windSimFrameIdx = timeline.liveIndex;
+  }
+
+  const renderMapSelectedBar = (activeFrame) => {
+    const frameStations = activeFrame?.stations || combined;
+    const selSt = frameStations.find((s) => s.key === state.selectedMapStationKey);
     if (selSt && mapSelectedBar) {
       const selGear = recommendGear(selSt.windMph, selSt.gustMph);
       const selSpd = formatSpeed(selSt.windMph, state.unit, 1);
       const selGust = selSt.gustMph != null ? ` G ${formatSpeed(selSt.gustMph, state.unit, 1)}` : '';
       const selDir = selSt.dirCardinal || degToCardinal(selSt.dirDeg);
       const selTemp = selSt.tempF != null ? ` · ${Math.round(selSt.tempF)}°F` : '';
+      const frameTag = activeFrame && activeFrame.kind !== 'live' ? ` (${activeFrame.badge})` : '';
       mapSelectedBar.classList.remove('hidden');
       mapSelectedBar.innerHTML = `
         <div>
           <strong>${escapeHtml(selSt.name)}</strong>
           <span class="mono" style="margin-left:8px;">
-            ${selSpd}${selGust} ${unitLbl} ${escapeHtml(selDir)}${escapeHtml(selTemp)}
+            ${selSpd}${selGust} ${unitLbl} ${escapeHtml(selDir)}${escapeHtml(selTemp)}${escapeHtml(frameTag)}
           </span>
         </div>
         <div class="mono" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <span>Wing <strong>${escapeHtml(selGear.wingSize)}</strong> · Sail <strong>${escapeHtml(selGear.windsurfSail)}</strong></span>
-          <a href="${escapeHtml(selSt.url)}" target="_blank" rel="noopener noreferrer">Source ↗</a>
+          ${selSt.url && selSt.url !== '#' ? `<a href="${escapeHtml(selSt.url)}" target="_blank" rel="noopener noreferrer">Source ↗</a>` : ''}
         </div>
       `;
     } else if (mapSelectedBar) {
@@ -651,7 +674,34 @@ function renderHeroAndStations() {
       mapSelectedBar.innerHTML = '';
     }
   };
-  renderMapAndBar();
+
+  const syncWindMap = () => {
+    if (!windMapCtrl) return;
+    windMapCtrl.update({
+      timeline,
+      frameIdx: state.windSimFrameIdx,
+      unit: state.unit,
+      modelKey: state.windSimModel,
+      selectedKey: state.selectedMapStationKey,
+      enabled: state.windSimEnabled,
+      visible: state.tab === 'now',
+      onSelectStation: (st) => {
+        state.selectedMapStationKey =
+          state.selectedMapStationKey === st.key ? null : st.key;
+        syncWindMap();
+      },
+      onChangeFrame: (idx, frame) => {
+        state.windSimFrameIdx = idx;
+        renderMapSelectedBar(frame);
+      },
+      onChangeModel: (nextModel) => {
+        state.windSimModel = nextModel;
+        renderHeroAndStations();
+      },
+    });
+    renderMapSelectedBar(windMapCtrl.getActiveFrame());
+  };
+  syncWindMap();
 
   $('stationList').innerHTML = combined.length
     ? combined
@@ -1887,6 +1937,9 @@ function setTab(tabName) {
   document.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
+  if (windMapCtrl) {
+    windMapCtrl.setVisible(tabName === 'now');
+  }
   if (tabName === 'forecast') {
     renderSspForecastEmbed();
   } else if (tabName === 'cams') {
@@ -1937,6 +1990,15 @@ function wireEvents() {
   $('seeAllCamsBtn').addEventListener('click', () => setTab('cams'));
   if ($('nowSspAllCamsBtn')) {
     $('nowSspAllCamsBtn').addEventListener('click', () => setTab('cams'));
+  }
+  if ($('toggleWindSimBtn')) {
+    $('toggleWindSimBtn').addEventListener('click', () => {
+      state.windSimEnabled = !state.windSimEnabled;
+      const btn = $('toggleWindSimBtn');
+      btn.classList.toggle('active', state.windSimEnabled);
+      btn.setAttribute('aria-pressed', String(state.windSimEnabled));
+      windMapCtrl?.setSimEnabled(state.windSimEnabled);
+    });
   }
 
   document.querySelectorAll('[data-unit]').forEach((btn) => {

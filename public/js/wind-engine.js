@@ -1374,6 +1374,7 @@ export function buildFeedCachePayload({ data, spot = 'central', savedAtMs = Date
       wsdot: data?.wsdot?.ok ? data.wsdot : null,
       stations: data?.stations?.ok ? data.stations : null,
       forecast: data?.forecast?.ok ? data.forecast : null,
+      windField: data?.windField?.ok ? data.windField : null,
     },
   });
 }
@@ -1404,8 +1405,9 @@ export function readFreshFeedCache(rawJson, spot = 'central', nowMs = Date.now()
     wsdot: d.wsdot?.ok ? d.wsdot : null,
     stations: d.stations?.ok ? d.stations : null,
     forecast: forecastMatchesSpot && d.forecast?.ok ? d.forecast : null,
+    windField: d.windField?.ok ? d.windField : null,
   };
-  const hasAny = Boolean(data.buoy || data.ssp || data.wsdot || data.stations || data.forecast);
+  const hasAny = Boolean(data.buoy || data.ssp || data.wsdot || data.stations || data.forecast || data.windField);
   if (!hasAny) return null;
 
   return {
@@ -1414,4 +1416,366 @@ export function readFreshFeedCache(rawJson, spot = 'central', nowMs = Date.now()
     ageMs,
     ageMinutes: Math.floor(ageMs / 60_000),
   };
+}
+
+/* ==========================================================================
+   Spatial Wind Vector Field & Past + Live + Forecast Map Timeline Engine
+   ========================================================================== */
+
+const LAKE_WA_COS_LAT = Math.cos((47.62 * Math.PI) / 180);
+
+/**
+ * Convert meteorological wind speed (mph) and direction FROM (deg) into downwind geographic (u=East, v=North) components.
+ */
+export function windToUV(windMph, dirDeg) {
+  if (windMph == null || Number.isNaN(Number(windMph))) return { u: 0, v: 0 };
+  const spd = Math.max(0, Number(windMph));
+  if (dirDeg == null || Number.isNaN(Number(dirDeg))) return { u: 0, v: spd };
+  const rad = (Number(dirDeg) * Math.PI) / 180;
+  return {
+    u: -spd * Math.sin(rad),
+    v: -spd * Math.cos(rad),
+  };
+}
+
+/**
+ * Convert downwind geographic vector (u=East, v=North) back to meteorological { windMph, dirDeg }.
+ */
+export function uvToWind(u, v) {
+  const windMph = Math.hypot(u, v);
+  if (windMph < 1e-6) return { windMph: 0, dirDeg: null };
+  const dirDeg = ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360;
+  return {
+    windMph: Math.round(windMph * 10) / 10,
+    dirDeg: Math.round(dirDeg) % 360,
+  };
+}
+
+/**
+ * Interpolate a smooth 2D wind vector field at (lat, lon) via isotropic Inverse Distance Weighting in (u, v) space.
+ * Avoids 0°/360° direction wraparound discontinuities and matches exact values at station coordinates.
+ */
+export function sampleWindField(points = [], lat, lon, power = 2) {
+  const valid = (points || []).filter(
+    (p) => p && p.lat != null && p.lon != null && p.windMph != null && !Number.isNaN(Number(p.windMph))
+  );
+  if (!valid.length) {
+    return { windMph: 0, gustMph: 0, dirDeg: null, u: 0, v: 0 };
+  }
+
+  let wSum = 0;
+  let uSum = 0;
+  let vSum = 0;
+  let spdSum = 0;
+  let gustSum = 0;
+  let gustW = 0;
+
+  for (const p of valid) {
+    const dLat = lat - p.lat;
+    const dLon = (lon - p.lon) * LAKE_WA_COS_LAT;
+    const distSq = dLat * dLat + dLon * dLon;
+    const vec = windToUV(p.windMph, p.dirDeg);
+    if (distSq < 1e-10) {
+      return {
+        windMph: Math.round(Number(p.windMph) * 10) / 10,
+        gustMph: p.gustMph != null ? Math.round(Number(p.gustMph) * 10) / 10 : Math.round(Number(p.windMph) * 10) / 10,
+        dirDeg: p.dirDeg != null ? Math.round(((Number(p.dirDeg) % 360) + 360) % 360) : null,
+        u: vec.u,
+        v: vec.v,
+      };
+    }
+    const dist = Math.sqrt(distSq);
+    const weight = 1 / Math.pow(dist, power);
+    wSum += weight;
+    uSum += vec.u * weight;
+    vSum += vec.v * weight;
+    spdSum += Number(p.windMph) * weight;
+    if (p.gustMph != null && !Number.isNaN(Number(p.gustMph))) {
+      gustSum += Number(p.gustMph) * weight;
+      gustW += weight;
+    }
+  }
+
+  const u = uSum / wSum;
+  const v = vSum / wSum;
+  const vecWind = uvToWind(u, v);
+  // Preserve scalar energy slightly if opposing directions cancel, while keeping vector direction authentic
+  const scalarSpd = spdSum / wSum;
+  const blendedSpd = Math.round((vecWind.windMph * 0.7 + scalarSpd * 0.3) * 10) / 10;
+  const dirDeg = vecWind.dirDeg;
+  const norm = windToUV(blendedSpd, dirDeg);
+
+  return {
+    windMph: blendedSpd,
+    gustMph: gustW > 0 ? Math.round((gustSum / gustW) * 10) / 10 : blendedSpd,
+    dirDeg,
+    u: norm.u,
+    v: norm.v,
+  };
+}
+
+const FORECAST_MAP_ANCHORS = [
+  { key: 'ssp', name: 'Sail Sand Point (Magnuson)', lat: 47.6852, lon: -122.2533, onLake: true },
+  { key: 'WSDOT-520', name: 'SR 520 Evergreen Point Floating Bridge', lat: 47.6401, lon: -122.257, onLake: true },
+  { key: 'kc-buoy', name: 'Lake Washington Buoy', lat: 47.6295, lon: -122.2564, onLake: true },
+  { key: 'WSDOT-I90', name: 'I-90 Homer M. Hadley Floating Bridge', lat: 47.5902, lon: -122.266, onLake: true },
+  { key: 'NOAA-9447130', name: 'Seattle Waterfront (Elliott Bay)', lat: 47.6026, lon: -122.3393, onLake: false },
+  { key: 'KRNT', name: 'Renton Municipal (South Lake WA)', lat: 47.4931, lon: -122.2157, onLake: true },
+  { key: 'KBFI', name: 'Boeing Field (Seattle)', lat: 47.53, lon: -122.3019, onLake: false },
+  { key: 'KSEA', name: 'Sea-Tac Airport', lat: 47.4489, lon: -122.3094, onLake: false },
+];
+
+function extractWindFieldAnchorsAt(windField, targetTs) {
+  if (!windField?.ok || !Array.isArray(windField.times) || !Array.isArray(windField.nodes)) return [];
+  let bestIdx = -1;
+  let bestDiff = Infinity;
+  for (let i = 0; i < windField.times.length; i++) {
+    const ts = Date.parse(windField.times[i]);
+    if (Number.isNaN(ts)) continue;
+    const diff = Math.abs(ts - targetTs);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0 || bestDiff > 75 * 60_000) return [];
+  const anchors = [];
+  for (const node of windField.nodes) {
+    const w = node.wind?.[bestIdx];
+    const d = node.dir?.[bestIdx];
+    if (w == null) continue;
+    anchors.push({
+      key: `wf-${node.id}`,
+      name: node.name,
+      lat: node.lat,
+      lon: node.lon,
+      windMph: w,
+      gustMph: node.gust?.[bestIdx] ?? w,
+      dirDeg: d ?? null,
+    });
+  }
+  return anchors;
+}
+
+/**
+ * Build a chronological Past (-6h) -> Live (0h) -> Forecast (+36h) sequence of spatial wind map frames.
+ * Past hours use real historical station telemetry; Live uses current sensors; Forecast blends regional
+ * wind-field spatial gradients with the selected forecast model (or multi-model consensus).
+ */
+export function buildWindMapTimeline({
+  combinedStations = [],
+  buoy = null,
+  ssp = null,
+  wsdot = null,
+  stations = null,
+  forecast = null,
+  windField = null,
+  modelKey = 'consensus',
+  pastHours = 6,
+  forecastHours = 36,
+  nowMs = Date.now(),
+}) {
+  const frames = [];
+
+  // Map station metadata -> normalized historical timeseries for past frame lookup
+  const histSources = [];
+  if (ssp?.ok && Array.isArray(ssp.history) && ssp.history.length) {
+    histSources.push({
+      key: 'ssp',
+      name: 'Sail Sand Point (Magnuson)',
+      lat: 47.6852,
+      lon: -122.2533,
+      onLake: true,
+      url: ssp.sourceUrl || 'https://www.sailsandpoint.org/current-conditions/',
+      points: normalizeHistoryPoints(ssp.history, nowMs - (pastHours + 2) * 3600_000, nowMs + 600_000),
+    });
+  }
+  if (buoy?.ok && Array.isArray(buoy.history24h) && buoy.history24h.length) {
+    histSources.push({
+      key: 'kc-buoy',
+      name: 'Lake Washington Buoy',
+      lat: 47.6295,
+      lon: -122.2564,
+      onLake: true,
+      url: buoy.sourceUrl || 'https://green2.kingcounty.gov/lake-buoy/default.aspx',
+      points: normalizeHistoryPoints(buoy.history24h, nowMs - (pastHours + 2) * 3600_000, nowMs + 600_000),
+    });
+  }
+  for (const s of stations?.stations || []) {
+    if (!Array.isArray(s.history) || !s.history.length || s.lat == null || s.lon == null) continue;
+    histSources.push({
+      key: s.id || s.name,
+      name: s.name,
+      lat: s.lat,
+      lon: s.lon,
+      onLake: s.id === 'KRNT',
+      url: s.sourceUrl || 'https://www.weather.gov/',
+      points: normalizeHistoryPoints(s.history, nowMs - (pastHours + 2) * 3600_000, nowMs + 600_000),
+    });
+  }
+
+  // Round base hour to top of current hour for clean hourly labels
+  const topHourMs = Math.floor(nowMs / 3600_000) * 3600_000;
+
+  // 1. PAST OBSERVED FRAMES (-pastHours .. -1h)
+  for (let h = pastHours; h >= 1; h--) {
+    const ts = topHourMs - h * 3600_000;
+    const obsStations = [];
+    for (const src of histSources) {
+      const pt = findClosestHistoryPoint(src.points, ts, 45 * 60_000);
+      if (!pt || pt.windMph == null) continue;
+      obsStations.push({
+        key: src.key,
+        name: src.name,
+        sub: 'Observed History',
+        lat: src.lat,
+        lon: src.lon,
+        onLake: src.onLake,
+        windMph: pt.windMph,
+        gustMph: pt.gustMph,
+        dirDeg: pt.dirDeg,
+        dirCardinal: pt.dirCardinal || degToCardinal(pt.dirDeg),
+        tempF: pt.airTempF,
+        url: src.url,
+      });
+    }
+    const wfAnchors = extractWindFieldAnchorsAt(windField, ts);
+    const fieldPoints = obsStations.length >= 3 ? obsStations : [...obsStations, ...wfAnchors];
+    if (!fieldPoints.length) continue;
+
+    // Synthesize display pills if observed station count was sparse
+    const displayStations = obsStations.length
+      ? obsStations
+      : FORECAST_MAP_ANCHORS.map((a) => {
+          const s = sampleWindField(fieldPoints, a.lat, a.lon);
+          return {
+            ...a,
+            sub: 'Reanalysis Past Field',
+            windMph: s.windMph,
+            gustMph: s.gustMph,
+            dirDeg: s.dirDeg,
+            dirCardinal: degToCardinal(s.dirDeg),
+            tempF: null,
+            url: '#',
+          };
+        });
+
+    const lakeSample = sampleWindField(fieldPoints, 47.64, -122.25);
+    frames.push({
+      kind: 'past',
+      offsetHours: -h,
+      ts,
+      time: new Date(ts).toISOString(),
+      badge: `PAST · -${h}h Observed`,
+      modelLabel: 'Observed Stations',
+      stations: displayStations,
+      fieldPoints,
+      summaryWindMph: lakeSample.windMph,
+      summaryGustMph: lakeSample.gustMph,
+      summaryDirDeg: lakeSample.dirDeg,
+    });
+  }
+
+  // 2. LIVE NOW FRAME (offsetHours = 0)
+  const liveIndex = frames.length;
+  const liveWithCoords = (combinedStations || []).filter((s) => s.lat != null && s.lon != null && s.windMph != null);
+  const liveWf = extractWindFieldAnchorsAt(windField, nowMs);
+  const liveFieldPoints = liveWithCoords.length ? liveWithCoords : liveWf;
+  const liveLake = sampleWindField(liveFieldPoints, 47.64, -122.25);
+
+  frames.push({
+    kind: 'live',
+    offsetHours: 0,
+    ts: nowMs,
+    time: new Date(nowMs).toISOString(),
+    badge: 'LIVE NOW',
+    modelLabel: 'Live Sensors',
+    stations: combinedStations,
+    fieldPoints: liveFieldPoints,
+    summaryWindMph: liveLake.windMph,
+    summaryGustMph: liveLake.gustMph,
+    summaryDirDeg: liveLake.dirDeg,
+  });
+
+  // 3. FORECAST FRAMES (+1h .. +forecastHours)
+  const allModels = forecast?.models || [];
+  const chosenModels =
+    modelKey && modelKey !== 'consensus'
+      ? allModels.filter((m) => m.key === modelKey)
+      : allModels;
+  const activeModels = chosenModels.length ? chosenModels : allModels;
+  const modelLabel =
+    modelKey && modelKey !== 'consensus' && activeModels[0]
+      ? activeModels[0].shortName || activeModels[0].name
+      : 'Consensus';
+
+  const horizon = buildConsensusHorizon(activeModels, nowMs, forecastHours + 2);
+  const futureHours = horizon.hours.filter((h) => h.ts > nowMs + 15 * 60_000).slice(0, forecastHours);
+
+  for (let i = 0; i < futureHours.length; i++) {
+    const fh = futureHours[i];
+    const wfAnchors = extractWindFieldAnchorsAt(windField, fh.ts);
+
+    let fieldPoints = [];
+    if (wfAnchors.length >= 3) {
+      // Scale spatial wind-field pattern so Mid-Lake matches the chosen forecast model / consensus
+      const wfMid = sampleWindField(wfAnchors, 47.646, -122.246);
+      const targetSpd = fh.avgWindMph ?? wfMid.windMph;
+      const ratio = wfMid.windMph > 0.8 ? Math.max(0.45, Math.min(2.2, targetSpd / wfMid.windMph)) : 1;
+      const dirDelta =
+        fh.dirDeg != null && wfMid.dirDeg != null
+          ? ((((fh.dirDeg - wfMid.dirDeg) % 360) + 540) % 360) - 180
+          : 0;
+
+      fieldPoints = wfAnchors.map((a) => ({
+        ...a,
+        windMph: Math.max(0.5, Math.round(a.windMph * ratio * 10) / 10),
+        gustMph: Math.max(0.5, Math.round((a.gustMph ?? a.windMph) * ratio * 10) / 10),
+        dirDeg: a.dirDeg != null ? Math.round(((a.dirDeg + dirDelta) % 360 + 360) % 360) : fh.dirDeg,
+      }));
+    } else {
+      // Fallback spatial corridor if /api/wind-field hasn't loaded yet: Puget Sound +12%, Mid-Lake 100%, Eastside -14%
+      const w = fh.avgWindMph ?? 0;
+      const g = fh.avgGustMph ?? w;
+      const d = fh.dirDeg;
+      fieldPoints = [
+        { key: 'wf-sound', name: 'Puget Sound', lat: 47.605, lon: -122.368, windMph: Math.round(w * 1.12 * 10) / 10, gustMph: Math.round(g * 1.12 * 10) / 10, dirDeg: d },
+        { key: 'wf-north', name: 'North Lake', lat: 47.685, lon: -122.253, windMph: Math.round(w * 0.96 * 10) / 10, gustMph: Math.round(g * 0.96 * 10) / 10, dirDeg: d },
+        { key: 'wf-mid', name: 'Mid-Lake', lat: 47.640, lon: -122.246, windMph: w, gustMph: g, dirDeg: d },
+        { key: 'wf-south', name: 'South Lake', lat: 47.515, lon: -122.215, windMph: Math.round(w * 1.03 * 10) / 10, gustMph: Math.round(g * 1.03 * 10) / 10, dirDeg: d },
+        { key: 'wf-east', name: 'Eastside', lat: 47.620, lon: -122.175, windMph: Math.round(w * 0.84 * 10) / 10, gustMph: Math.round(g * 0.86 * 10) / 10, dirDeg: d },
+      ];
+    }
+
+    const predStations = FORECAST_MAP_ANCHORS.map((anchor) => {
+      const s = sampleWindField(fieldPoints, anchor.lat, anchor.lon);
+      return {
+        ...anchor,
+        sub: `Forecast (${modelLabel})`,
+        windMph: s.windMph,
+        gustMph: s.gustMph,
+        dirDeg: s.dirDeg,
+        dirCardinal: degToCardinal(s.dirDeg),
+        tempF: null,
+        url: 'https://open-meteo.com/',
+      };
+    });
+
+    const offsetHours = Math.max(1, Math.round((fh.ts - nowMs) / 3600_000));
+    frames.push({
+      kind: 'forecast',
+      offsetHours,
+      ts: fh.ts,
+      time: fh.time,
+      badge: `FORECAST · +${offsetHours}h (${modelLabel})`,
+      modelLabel,
+      stations: predStations,
+      fieldPoints,
+      summaryWindMph: fh.avgWindMph ?? 0,
+      summaryGustMph: fh.avgGustMph ?? fh.avgWindMph ?? 0,
+      summaryDirDeg: fh.dirDeg,
+    });
+  }
+
+  return { frames, liveIndex };
 }

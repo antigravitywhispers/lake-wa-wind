@@ -20,6 +20,10 @@ import {
   findMatchingGear,
   buildHistoricalStationSeries,
   findClosestHistoryPoint,
+  windToUV,
+  uvToWind,
+  sampleWindField,
+  buildWindMapTimeline,
   buildFeedCachePayload,
   readFreshFeedCache,
   LIVE_CACHE_TTL_MS,
@@ -32,6 +36,7 @@ import {
 import { buildDemoBundle } from '../public/js/demo-data.js';
 import { extractSspEmbeds, extractSspPwsUrl, buildEnvSspConfig } from '../functions/api/ssp.js';
 import { parseDelimitedTable, parseMeteorologyTable } from '../functions/api/buoy.js';
+import { normalizeWindFieldResponse } from '../functions/api/wind-field.js';
 
 test('unit conversions (mph, kph, kt) and compass formatting', () => {
   assert.equal(Math.round(mphToKt(10) * 10) / 10, 8.7);
@@ -470,4 +475,87 @@ test('buildConsensusHorizon aggregates mixed 48h and 10-day models into hourly c
     assert.ok(horizon.hours[i].ts > horizon.hours[i - 1].ts);
   }
   assert.ok(horizon.days.some((d) => d.isFoilable));
+});
+
+// Verify windToUV / uvToWind round-trip meteorological directions without 0/360 wraparound drift.
+test('windToUV and uvToWind convert cardinal and diagonal winds cleanly', () => {
+  const cases = [
+    { spd: 12, deg: 0, expectU: 0, expectV: -12 },    // From N -> flows S (-v)
+    { spd: 15, deg: 180, expectU: 0, expectV: 15 },   // From S -> flows N (+v)
+    { spd: 10, deg: 270, expectU: 10, expectV: 0 },   // From W -> flows E (+u)
+    { spd: 14, deg: 90, expectU: -14, expectV: 0 },   // From E -> flows W (-u)
+    { spd: 18, deg: 205 },
+    { spd: 9, deg: 355 },
+  ];
+  for (const tc of cases) {
+    const uv = windToUV(tc.spd, tc.deg);
+    if (tc.expectU !== undefined) assert.ok(Math.abs(uv.u - tc.expectU) < 1e-6);
+    if (tc.expectV !== undefined) assert.ok(Math.abs(uv.v - tc.expectV) < 1e-6);
+    const back = uvToWind(uv.u, uv.v);
+    assert.equal(back.windMph, tc.spd);
+    assert.equal(back.dirDeg, tc.deg);
+  }
+});
+
+// Verify sampleWindField matches exact station values and interpolates across 0°/360° north boundary cleanly.
+test('sampleWindField interpolates vector wind smoothly without 0/360 wraparound bugs', () => {
+  const pts = [
+    { lat: 47.68, lon: -122.25, windMph: 14, gustMph: 18, dirDeg: 355 },
+    { lat: 47.58, lon: -122.25, windMph: 14, gustMph: 18, dirDeg: 5 },
+  ];
+  const exact = sampleWindField(pts, 47.68, -122.25);
+  assert.equal(exact.windMph, 14);
+  assert.equal(exact.dirDeg, 355);
+
+  const mid = sampleWindField(pts, 47.63, -122.25);
+  assert.ok(mid.windMph >= 13.8 && mid.windMph <= 14.2);
+  assert.ok(mid.dirDeg === 0 || mid.dirDeg === 359 || mid.dirDeg === 1, `expected ~0 deg, got ${mid.dirDeg}`);
+  assert.equal(sampleWindField([], 47.64, -122.25).windMph, 0);
+});
+
+// Verify buildWindMapTimeline produces chronological Past -> Live -> Forecast frames with spatial wind fields.
+test('buildWindMapTimeline stitches past observed hours, live snapshot, and forecast hours', () => {
+  const demo = buildDemoBundle('southerly');
+  const now = Date.parse(demo.buoy.fetchedAt);
+  const combined = [
+    { key: 'ssp', name: 'Sail Sand Point', lat: 47.6852, lon: -122.2533, windMph: 13.8, gustMph: 18.4, dirDeg: 192, onLake: true },
+    { key: 'kc-buoy', name: 'Lake Washington Buoy', lat: 47.6295, lon: -122.2564, windMph: 13.8, gustMph: 18.4, dirDeg: 192, onLake: true },
+  ];
+  const tl = buildWindMapTimeline({
+    combinedStations: combined,
+    buoy: demo.buoy,
+    ssp: demo.ssp,
+    wsdot: demo.wsdot,
+    stations: demo.stations,
+    forecast: demo.forecast,
+    windField: demo.windField,
+    modelKey: 'consensus',
+    pastHours: 6,
+    forecastHours: 24,
+    nowMs: now,
+  });
+
+  assert.equal(tl.liveIndex, 6);
+  assert.equal(tl.frames[0].kind, 'past');
+  assert.equal(tl.frames[tl.liveIndex].kind, 'live');
+  assert.equal(tl.frames[tl.liveIndex + 1].kind, 'forecast');
+  assert.ok(tl.frames.length >= 25);
+  for (let i = 1; i < tl.frames.length; i++) {
+    assert.ok(tl.frames[i].ts >= tl.frames[i - 1].ts);
+  }
+  assert.ok(tl.frames[tl.liveIndex + 2].stations.length >= 6);
+});
+
+// Verify Open-Meteo multi-coordinate wind-field normalizer handles batched coordinate arrays cleanly.
+test('normalizeWindFieldResponse parses batched Open-Meteo multi-point array', () => {
+  const raw = [
+    { hourly: { time: ['2026-12-20T10:00', '2026-12-20T11:00'], wind_speed_10m: [11.2, 13.4], wind_gusts_10m: [15.1, 18.2], wind_direction_10m: [190, 195] } },
+    { hourly: { time: ['2026-12-20T10:00', '2026-12-20T11:00'], wind_speed_10m: [8.4, 9.6], wind_gusts_10m: [11.0, 13.5], wind_direction_10m: [185, 188] } },
+  ];
+  const out = normalizeWindFieldResponse(raw);
+  assert.ok(out);
+  assert.equal(out.times.length, 2);
+  assert.equal(out.nodes.length, 2);
+  assert.equal(out.nodes[0].wind[1], 13.4);
+  assert.equal(out.nodes[1].dir[0], 185);
 });
