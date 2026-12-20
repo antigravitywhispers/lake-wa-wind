@@ -137,6 +137,45 @@ async function fetchWsdotCameras() {
   return { cameras, matchedCount: byId.size, attemptErrors };
 }
 
+const CWOP_OR_AMATEUR_RE = /^(?:[A-Z]{2}\d{3,5}|[KWN][A-Z0-9]{2,5})\b/i;
+const DUPLICATE_AIRPORT_RE = /\b(boeing field|renton municipal|sea-?tac|paine field|seattle-tacoma)\b/i;
+const REAL_WSDOT_STATION_RE = /\b(SR\s*\d+|I-\d+|US\s*\d+|mp\s*\d+|bridge|floating|evergreen\s+point|hadley)\b/i;
+const FLOATING_BRIDGE_RE = /\b(SR\s*520|I-90|floating\s+bridge|evergreen\s+point|homer\s+m\.?\s*hadley)\b/i;
+
+export function normalizeWsdotWeatherFeature(feat) {
+  const a = feat?.attributes || {};
+  const name = String(
+    a.WeatherStationDescription || a.StationName || a.WeatherStationName || a.Title || ''
+  ).trim();
+  if (!name) return null;
+  // Filter out sheltered residential CWOP/APRS backyard stations and duplicate airports (already sourced from NWS)
+  if (CWOP_OR_AMATEUR_RE.test(name) || DUPLICATE_AIRPORT_RE.test(name)) return null;
+  if (!REAL_WSDOT_STATION_RE.test(name)) return null;
+
+  const windMph = toNumber(a.WindSpeed);
+  const gustMph = toNumber(a.WindGustSpeed ?? a.WindGust ?? a.MaxWindSpeed ?? a.PeakWindSpeed);
+  const rawDir = a.CardinalCompassDirection ? String(a.CardinalCompassDirection).trim().toUpperCase() : null;
+  const dirCardinal = rawDir && rawDir !== 'N/A' ? rawDir : null;
+  const tempF = toNumber(a.TemperatureFarhenheit ?? a.TemperatureFahrenheit);
+
+  if (windMph === null && tempF === null) return null;
+
+  return {
+    id: `WSDOT-${a.OBJECTID ?? a.StationCode ?? name}`,
+    name,
+    source: 'WSDOT',
+    windMph,
+    gustMph,
+    dirCardinal,
+    dirDeg: cardinalToDeg(dirCardinal),
+    airTempF: tempF,
+    timestamp: a.WeatherReportDateTime ? new Date(a.WeatherReportDateTime).toISOString() : null,
+    lat: feat.geometry?.y ?? null,
+    lon: feat.geometry?.x ?? null,
+    isBridge: FLOATING_BRIDGE_RE.test(name),
+  };
+}
+
 async function fetchWsdotWeatherStations() {
   const params = new URLSearchParams({
     where: '1=1',
@@ -153,31 +192,8 @@ async function fetchWsdotWeatherStations() {
 
   const stations = [];
   for (const feat of features) {
-    const a = feat.attributes || {};
-    const windMph = toNumber(a.WindSpeed);
-    const gustMph = toNumber(a.WindGustSpeed ?? a.WindGust ?? a.MaxWindSpeed ?? a.PeakWindSpeed);
-    const dirCardinal = a.CardinalCompassDirection
-      ? String(a.CardinalCompassDirection).trim().toUpperCase()
-      : null;
-    const tempF = toNumber(a.TemperatureFarhenheit ?? a.TemperatureFahrenheit);
-    const name = a.StationName || a.WeatherStationName || a.Title || `WSDOT Station #${a.OBJECTID}`;
-
-    if (windMph === null && tempF === null) continue;
-
-    stations.push({
-      id: `WSDOT-${a.OBJECTID ?? a.StationCode ?? stations.length}`,
-      name,
-      source: 'WSDOT',
-      windMph,
-      gustMph,
-      dirCardinal,
-      dirDeg: cardinalToDeg(dirCardinal),
-      airTempF: tempF,
-      timestamp: a.WeatherReportDateTime ? new Date(a.WeatherReportDateTime).toISOString() : null,
-      lat: feat.geometry?.y ?? null,
-      lon: feat.geometry?.x ?? null,
-      isBridge: /520|90|bridge|floating|evergreen|mercer/i.test(name),
-    });
+    const norm = normalizeWsdotWeatherFeature(feat);
+    if (norm) stations.push(norm);
   }
 
   stations.sort((a, b) => (b.lat || 0) - (a.lat || 0));

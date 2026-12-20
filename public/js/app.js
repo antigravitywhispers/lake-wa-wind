@@ -87,7 +87,8 @@ const state = {
   windSimFrameIdx: null,
   windSimModel: 'consensus',
   historyHours: 12,
-  historyEnabledStations: null,
+  historyEnabledStations: new Set(),
+  historyTouchedStations: new Set(),
   historySelectedTs: null,
   gearCategory: 'sail',
   selectedGearId: '6.3-goya',
@@ -1487,9 +1488,14 @@ function renderHistoricalTab() {
 
   const allSeries = histBundle.series;
   if (allSeries.length) {
-    if (!state.historyEnabledStations) {
-      const defaults = allSeries.filter((s) => s.defaultVisible).map((s) => s.key);
-      state.historyEnabledStations = new Set(defaults.length ? defaults : allSeries.map((s) => s.key));
+    // Auto-enable core default stations as progressive endpoints arrive unless user manually toggled them
+    for (const s of allSeries) {
+      if (s.defaultVisible && !state.historyTouchedStations.has(s.key)) {
+        state.historyEnabledStations.add(s.key);
+      }
+    }
+    if (state.historyEnabledStations.size === 0 && state.historyTouchedStations.size === 0) {
+      allSeries.forEach((s) => state.historyEnabledStations.add(s.key));
     }
     const filterBar = $('historyStationFilterBar');
     if (filterBar) {
@@ -1513,6 +1519,7 @@ function renderHistoricalTab() {
       filterBar.querySelectorAll('[data-hist-station]').forEach((cb) => {
         cb.addEventListener('change', () => {
           const key = cb.dataset.histStation;
+          state.historyTouchedStations.add(key);
           if (cb.checked) state.historyEnabledStations.add(key);
           else state.historyEnabledStations.delete(key);
           renderHistoricalTab();
@@ -1521,7 +1528,10 @@ function renderHistoricalTab() {
       const showAllBtn = $('showAllHistStationsBtn');
       if (showAllBtn) {
         showAllBtn.addEventListener('click', () => {
-          allSeries.forEach((s) => state.historyEnabledStations.add(s.key));
+          allSeries.forEach((s) => {
+            state.historyTouchedStations.add(s.key);
+            state.historyEnabledStations.add(s.key);
+          });
           renderHistoricalTab();
         });
       }

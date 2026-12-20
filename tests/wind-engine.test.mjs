@@ -37,6 +37,7 @@ import { buildDemoBundle } from '../public/js/demo-data.js';
 import { extractSspEmbeds, extractSspPwsUrl, buildEnvSspConfig } from '../functions/api/ssp.js';
 import { parseDelimitedTable, parseMeteorologyTable } from '../functions/api/buoy.js';
 import { normalizeWindFieldResponse } from '../functions/api/wind-field.js';
+import { normalizeWsdotWeatherFeature } from '../functions/api/wsdot.js';
 
 test('unit conversions (mph, kph, kt) and compass formatting', () => {
   assert.equal(Math.round(mphToKt(10) * 10) / 10, 8.7);
@@ -560,4 +561,38 @@ test('normalizeWindFieldResponse parses batched Open-Meteo multi-point array', (
   assert.equal(out.nodes.length, 2);
   assert.equal(out.nodes[0].wind[1], 13.4);
   assert.equal(out.nodes[1].dir[0], 185);
+});
+
+// Verify WSDOT ArcGIS Layer 1 normalizer uses WeatherStationDescription, drops CWOP/airports, and avoids false bridge IDs.
+test('normalizeWsdotWeatherFeature filters residential CWOP stations and false bridge OBJECTIDs', () => {
+  const cases = [
+    {
+      feat: { attributes: { OBJECTID: 5690, WeatherStationDescription: 'CW9583 Renton', WindSpeed: '1', CardinalCompassDirection: 'NE ' }, geometry: { x: -122.12, y: 47.47 } },
+      expectNull: true,
+    },
+    {
+      feat: { attributes: { OBJECTID: 1878, WeatherStationDescription: 'Renton Municipal Airport', WindSpeed: '17', CardinalCompassDirection: 'N/A' }, geometry: { x: -122.21, y: 47.49 } },
+      expectNull: true,
+    },
+    {
+      feat: { attributes: { OBJECTID: 1909, WeatherStationDescription: 'S 144th St on SB I-5 at mp 155.32', WindSpeed: '4', CardinalCompassDirection: 'N  ', TemperatureFarhenheit: '38' }, geometry: { x: -122.27, y: 47.47 } },
+      expectNull: false,
+      expectBridge: false,
+    },
+    {
+      feat: { attributes: { OBJECTID: 2001, WeatherStationDescription: 'SR 520 Evergreen Point Floating Bridge', WindSpeed: '15', CardinalCompassDirection: 'SSW', TemperatureFarhenheit: '44' }, geometry: { x: -122.25, y: 47.64 } },
+      expectNull: false,
+      expectBridge: true,
+    },
+  ];
+  for (const tc of cases) {
+    const out = normalizeWsdotWeatherFeature(tc.feat);
+    if (tc.expectNull) {
+      assert.equal(out, null, tc.feat.attributes.WeatherStationDescription);
+    } else {
+      assert.ok(out);
+      assert.equal(out.name, tc.feat.attributes.WeatherStationDescription);
+      assert.equal(out.isBridge, tc.expectBridge);
+    }
+  }
 });

@@ -1001,7 +1001,7 @@ a:hover {
 .cam-dir-badge {
   position: absolute;
   top: 8px;
-  left: 8px;
+  right: 8px;
   background: rgba(11, 22, 31, 0.78);
   color: #f0f7fa;
   font-size: 0.7rem;
