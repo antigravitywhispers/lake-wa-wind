@@ -518,8 +518,9 @@ test('buildWindMapTimeline stitches past observed hours, live snapshot, and fore
   const demo = buildDemoBundle('southerly');
   const now = Date.parse(demo.buoy.fetchedAt);
   const combined = [
-    { key: 'ssp', name: 'Sail Sand Point', lat: 47.6852, lon: -122.2533, windMph: 13.8, gustMph: 18.4, dirDeg: 192, onLake: true },
-    { key: 'kc-buoy', name: 'Lake Washington Buoy', lat: 47.6295, lon: -122.2564, windMph: 13.8, gustMph: 18.4, dirDeg: 192, onLake: true },
+    { key: 'ssp', name: 'Sail Sand Point', sub: 'West Shore', lat: 47.6852, lon: -122.2533, windMph: 13.8, gustMph: 18.4, dirDeg: 192, onLake: true },
+    { key: 'kc-buoy', name: 'Lake Washington Buoy', sub: 'King County Buoy', lat: 47.6295, lon: -122.2564, windMph: 13.8, gustMph: 18.4, dirDeg: 192, onLake: true },
+    { key: 'wsdot-road', name: 'I-405 Sheltered Roadway', sub: 'WSDOT Roadway Sensor', lat: 47.638, lon: -122.248, windMph: 0, gustMph: 0, dirDeg: 0, onLake: false },
   ];
   const tl = buildWindMapTimeline({
     combinedStations: combined,
@@ -538,6 +539,7 @@ test('buildWindMapTimeline stitches past observed hours, live snapshot, and fore
   assert.equal(tl.liveIndex, 6);
   assert.equal(tl.frames[0].kind, 'past');
   assert.equal(tl.frames[tl.liveIndex].kind, 'live');
+  assert.ok(tl.frames[tl.liveIndex].summaryWindMph > 12, 'sheltered roadway sensor should not dampen lake vector field');
   assert.equal(tl.frames[tl.liveIndex + 1].kind, 'forecast');
   assert.ok(tl.frames.length >= 25);
   for (let i = 1; i < tl.frames.length; i++) {

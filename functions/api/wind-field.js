@@ -49,7 +49,7 @@ export async function onRequestGet() {
     wind_speed_unit: 'mph',
     timezone: 'America/Los_Angeles',
     past_hours: '6',
-    forecast_days: '2',
+    forecast_hours: '48',
     models: 'best_match',
   });
 

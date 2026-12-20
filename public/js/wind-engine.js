@@ -1678,9 +1678,13 @@ export function buildWindMapTimeline({
 
   // 2. LIVE NOW FRAME (offsetHours = 0)
   const liveIndex = frames.length;
+  const isShelteredRoadway = (s) => !s.onLake && /wsdot roadway/i.test(s.sub || '');
   const liveWithCoords = (combinedStations || []).filter((s) => s.lat != null && s.lon != null && s.windMph != null);
+  const exposedLive = liveWithCoords.filter((s) => !isShelteredRoadway(s));
   const liveWf = extractWindFieldAnchorsAt(windField, nowMs);
-  const liveFieldPoints = liveWithCoords.length ? liveWithCoords : liveWf;
+  // Prefer exposed on-lake/shoreline/airport stations for vector field so sheltered 0 mph highway sensors don't dampen the lake flow
+  const liveFieldPoints = exposedLive.length >= 2 ? exposedLive : liveWithCoords.length ? liveWithCoords : liveWf;
+  const liveDisplayStations = exposedLive.length >= 4 ? exposedLive : combinedStations;
   const liveLake = sampleWindField(liveFieldPoints, 47.64, -122.25);
 
   frames.push({
@@ -1690,7 +1694,7 @@ export function buildWindMapTimeline({
     time: new Date(nowMs).toISOString(),
     badge: 'LIVE NOW',
     modelLabel: 'Live Sensors',
-    stations: combinedStations,
+    stations: liveDisplayStations,
     fieldPoints: liveFieldPoints,
     summaryWindMph: liveLake.windMph,
     summaryGustMph: liveLake.gustMph,
