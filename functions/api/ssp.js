@@ -375,10 +375,77 @@ function parseSspConditionsFallback(html) {
   };
 }
 
-// Volatile isolate cache for dynamically discovered SSP endpoints (avoids WordPress 502s/latency)
+// Volatile isolate cache + Cloudflare PoP-wide Cache API (caches.default) for dynamically discovered SSP endpoints
 const DISCOVERY_TTL_MS = 30 * 60_000;
 const DISCOVERY_FALLBACK_TTL_MS = 6 * 3600_000;
+const EDGE_CACHE_TTL_SEC = 86400; // 24h PoP-wide share across cold Worker isolates
+const EDGE_CACHE_KEY = 'https://ssp-config.lake-wa-wind.internal/v1';
 let sspDiscoveryCache = null;
+
+/**
+ * Fast-path SSP config when WU_API_KEY is configured as a Cloudflare Pages secret env var,
+ * bypassing sailsandpoint.org WordPress scraping completely (0ms scrape overhead).
+ */
+export function buildEnvSspConfig(apiKey) {
+  const key = String(apiKey || '').trim();
+  if (!key) return null;
+  return {
+    pwsUrl: `https://api.weather.com/v2/pws/observations/current?stationId=KWASEATT232&format=json&units=e&apiKey=${encodeURIComponent(key)}`,
+    fallbackParsed: null,
+    webcam: {
+      type: 'image',
+      provider: 'webcam.io',
+      widgetKey: 'gZmtA',
+      embedId: '90lQN9',
+      embedType: '7',
+      url: 'https://assets1.webcam.io/w/90lQN9/latest_hd.jpg',
+      proxyUrl: '/api/cam-proxy?id=ssp&e=90lQN9',
+      widgetUrl: '/ssp-cam.html?i=gZmtA&e=90lQN9&t=7',
+      timelapseUrl: 'https://webcam.io/webcams/90lQN9',
+      pageUrl: SSP_URL,
+    },
+    webcamIo: { provider: 'webcam.io', widgetKey: 'gZmtA', embedId: '90lQN9', embedType: '7' },
+    webcamResolved: true,
+    forecastEmbed: {
+      type: 'iframe',
+      url: 'https://widgets.sailflow.com/widgets/web/modelTable?spot_id=116695&units_wind=mph&units_temp=F&type=daily&width=650&height=310&color=0A2946&name=Sail%20Sand%20Point&activity=Sail&app=sailflow',
+    },
+    fromEnv: true,
+    cachedAt: Date.now(),
+  };
+}
+
+async function readEdgeDiscoveryCache() {
+  if (typeof caches === 'undefined' || !caches.default) return null;
+  try {
+    const match = await caches.default.match(new Request(EDGE_CACHE_KEY));
+    if (!match) return null;
+    const cfg = await match.json();
+    return cfg && cfg.pwsUrl ? cfg : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeEdgeDiscoveryCache(cfg, waitUntil) {
+  if (typeof caches === 'undefined' || !caches.default || !cfg?.pwsUrl) return;
+  const resp = new Response(JSON.stringify(cfg), {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${EDGE_CACHE_TTL_SEC}`,
+    },
+  });
+  const putPromise = caches.default.put(new Request(EDGE_CACHE_KEY), resp).catch(() => {});
+  if (typeof waitUntil === 'function') waitUntil(putPromise);
+  else await putPromise;
+}
+
+async function clearEdgeDiscoveryCache(waitUntil) {
+  if (typeof caches === 'undefined' || !caches.default) return;
+  const delPromise = caches.default.delete(new Request(EDGE_CACHE_KEY)).catch(() => {});
+  if (typeof waitUntil === 'function') waitUntil(delPromise);
+  else await delPromise;
+}
 
 async function fetchSspPageWithRetry() {
   let lastErr = null;
@@ -394,10 +461,24 @@ async function fetchSspPageWithRetry() {
   throw lastErr || new Error('SSP page unreachable');
 }
 
-async function discoverSspConfig() {
+async function discoverSspConfig({ env, waitUntil, forceRefresh = false } = {}) {
+  // 1. Zero-scrape fast path when WU_API_KEY secret is set in Cloudflare Pages env
+  const envCfg = buildEnvSspConfig(env?.WU_API_KEY);
+  if (envCfg) return envCfg;
+
   const now = Date.now();
-  if (sspDiscoveryCache && now - sspDiscoveryCache.cachedAt < DISCOVERY_TTL_MS) {
+  // 2. Per-isolate memory cache
+  if (!forceRefresh && sspDiscoveryCache && now - sspDiscoveryCache.cachedAt < DISCOVERY_TTL_MS) {
     return sspDiscoveryCache;
+  }
+
+  // 3. PoP-wide Cloudflare Edge Cache shared across cold Worker isolates
+  if (!forceRefresh) {
+    const edgeCfg = await readEdgeDiscoveryCache();
+    if (edgeCfg) {
+      sspDiscoveryCache = edgeCfg;
+      return edgeCfg;
+    }
   }
 
   try {
@@ -435,6 +516,7 @@ async function discoverSspConfig() {
       forecastEmbed,
       cachedAt: now,
     };
+    await writeEdgeDiscoveryCache(sspDiscoveryCache, waitUntil);
     return sspDiscoveryCache;
   } catch (err) {
     // If sailsandpoint.org WordPress briefly 502s, reuse cached dynamic PWS URL to keep live wind flowing
@@ -445,12 +527,14 @@ async function discoverSspConfig() {
   }
 }
 
-export async function onRequestGet() {
+export async function onRequestGet(context) {
+  const env = context?.env || {};
+  const waitUntil = context?.waitUntil?.bind(context);
   try {
-    const cfg = await discoverSspConfig();
+    let cfg = await discoverSspConfig({ env, waitUntil });
 
     // Fetch live KWASEATT232 current + 1-day history in parallel with one-time webcam.io snapshot probe
-    const [pwsWeather, pwsHistory, resolvedWebcam] = await Promise.all([
+    let [pwsWeather, pwsHistory, resolvedWebcam] = await Promise.all([
       fetchSspPwsWeather(cfg.pwsUrl),
       fetchSspPwsHistory(cfg.pwsUrl),
       !cfg.webcamResolved && cfg.webcamIo
@@ -458,9 +542,25 @@ export async function onRequestGet() {
         : Promise.resolve(cfg.webcam),
     ]);
 
+    // Self-heal: if a cached dynamic key stops working (e.g., rotated by SSP), re-discover once
+    if (!pwsWeather && !cfg.fromEnv && cfg.cachedAt < Date.now() - 60_000) {
+      sspDiscoveryCache = null;
+      await clearEdgeDiscoveryCache(waitUntil);
+      try {
+        cfg = await discoverSspConfig({ env, waitUntil, forceRefresh: true });
+        [pwsWeather, pwsHistory] = await Promise.all([
+          fetchSspPwsWeather(cfg.pwsUrl),
+          fetchSspPwsHistory(cfg.pwsUrl),
+        ]);
+      } catch {
+        // Fall back to existing config
+      }
+    }
+
     if (!cfg.webcamResolved && cfg.webcamIo) {
       cfg.webcam = resolvedWebcam;
       cfg.webcamResolved = true;
+      await writeEdgeDiscoveryCache(cfg, waitUntil);
     }
 
     const conditions = pwsWeather || cfg.fallbackParsed || {};

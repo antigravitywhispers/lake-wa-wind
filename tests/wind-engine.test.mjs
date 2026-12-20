@@ -28,7 +28,7 @@ import {
   QUIVER_BOARDS,
 } from '../public/js/wind-engine.js';
 import { buildDemoBundle } from '../public/js/demo-data.js';
-import { extractSspEmbeds, extractSspPwsUrl } from '../functions/api/ssp.js';
+import { extractSspEmbeds, extractSspPwsUrl, buildEnvSspConfig } from '../functions/api/ssp.js';
 import { parseDelimitedTable, parseMeteorologyTable } from '../functions/api/buoy.js';
 
 test('unit conversions (mph, kph, kt) and compass formatting', () => {
@@ -421,4 +421,15 @@ test('readFreshFeedCache enforces 30-minute TTL and spot matching', () => {
     }
   }
   assert.equal(readFreshFeedCache('{invalid json', 'central', savedAt), null);
+});
+
+// Verify buildEnvSspConfig builds direct KWASEATT232 PWS and webcam URLs when WU_API_KEY is configured.
+test('buildEnvSspConfig creates direct SSP config from WU_API_KEY env secret', () => {
+  assert.equal(buildEnvSspConfig(''), null);
+  assert.equal(buildEnvSspConfig(null), null);
+  const cfg = buildEnvSspConfig('demo_wu_key_123');
+  assert.ok(cfg.fromEnv);
+  assert.match(cfg.pwsUrl, /stationId=KWASEATT232.*apiKey=demo_wu_key_123/);
+  assert.equal(cfg.webcam.proxyUrl, '/api/cam-proxy?id=ssp&e=90lQN9');
+  assert.equal(cfg.webcamResolved, true);
 });
