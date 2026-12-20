@@ -12,6 +12,8 @@ import {
   recommendWetsuit,
   selectPrimaryReading,
   findFoilingWindows,
+  windSpeedToColor,
+  buildConsensusHorizon,
   assessReadingFreshness,
   summarizeNext3Hours,
   classifyCamFreshness,
@@ -432,4 +434,40 @@ test('buildEnvSspConfig creates direct SSP config from WU_API_KEY env secret', (
   assert.match(cfg.pwsUrl, /stationId=KWASEATT232.*apiKey=demo_wu_key_123/);
   assert.equal(cfg.webcam.proxyUrl, '/api/cam-proxy?id=ssp&e=90lQN9');
   assert.equal(cfg.webcamResolved, true);
+});
+
+// Verify windSpeedToColor maps calm->foil->prime->lit->storm speeds to valid smooth RGB/hex values.
+test('windSpeedToColor produces smooth continuous RGB/hex colors across the wind scale', () => {
+  const cases = [
+    { mph: 0, expectHex: '#46698a' },
+    { mph: 12, expectHex: '#22cc6c' },
+    { mph: 25, expectHex: '#f7941d' },
+    { mph: 50, expectHex: '#be226c' },
+  ];
+  for (const tc of cases) {
+    const col = windSpeedToColor(tc.mph);
+    assert.equal(col.hex, tc.expectHex, `mph=${tc.mph}`);
+  }
+  const mid = windSpeedToColor(10);
+  assert.match(mid.hex, /^#[0-9a-f]{6}$/);
+  assert.ok(mid.g > mid.r);
+  assert.equal(windSpeedToColor(null).hex, '#5a7084');
+});
+
+// Verify buildConsensusHorizon blends 48h short-range + 10-day global models and groups calendar days cleanly.
+test('buildConsensusHorizon aggregates mixed 48h and 10-day models into hourly consensus and daily peaks', () => {
+  const demo = buildDemoBundle('southerly');
+  const now = Date.parse(demo.forecast.fetchedAt);
+  const horizon = buildConsensusHorizon(demo.forecast.models, now, 240);
+
+  assert.ok(horizon.hours.length >= 216 && horizon.hours.length <= 240);
+  assert.ok(horizon.days.length >= 10 && horizon.days.length <= 11);
+  // First 48h blend all 4 models; hours beyond 48h gracefully fall back to the 2 long-range models (ECMWF + GFS)
+  assert.equal(horizon.hours[0].modelCount, 4);
+  assert.equal(horizon.hours[72].modelCount, 2);
+  assert.ok(horizon.hours.every((h) => /^#[0-9a-f]{6}$/.test(h.colorHex)));
+  for (let i = 1; i < horizon.hours.length; i++) {
+    assert.ok(horizon.hours[i].ts > horizon.hours[i - 1].ts);
+  }
+  assert.ok(horizon.days.some((d) => d.isFoilable));
 });

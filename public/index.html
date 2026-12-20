@@ -222,8 +222,8 @@
         <article class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">36-Hour Wind Forecast</h2>
-              <p class="card-subtitle">HRRR 3km · ECMWF 9km · GFS · HRDPS 2.5km · tap W1/W2 chips to jump to window details</p>
+              <h2 class="card-title">10-Day Wind Forecast</h2>
+              <p class="card-subtitle">At-a-glance consensus bar · tap or scrub any day · HRRR &amp; HRDPS (48h), ECMWF &amp; GFS (10d)</p>
             </div>
           </div>
 
@@ -235,6 +235,9 @@
 
           <div id="modelFilterBar" class="model-filter-bar" role="group" aria-label="Show or hide individual forecast models"></div>
 
+          <div id="forecastHorizonBar" class="horizon-strip" aria-label="10-day consensus wind strength overview"></div>
+          <div id="forecastDayHeader" class="forecast-day-header hidden"></div>
+
           <div id="forecastChart" class="chart-wrap"></div>
           <div id="selectedHourBar" class="selected-hour-bar"></div>
         </article>
@@ -242,8 +245,8 @@
         <article class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Rated Foiling Windows (8+ mph)</h2>
-              <p class="card-subtitle">Matches W1/W2 highlights &amp; rating bands above · tap a window to jump on graph</p>
+              <h2 class="card-title">Rated Foiling Windows (8+ mph · 10-Day)</h2>
+              <p class="card-subtitle">Matches W1/W2 highlights &amp; consensus bar above · tap any window to jump on graph</p>
             </div>
           </div>
           <div id="foilingWindows" class="windows-strip"></div>

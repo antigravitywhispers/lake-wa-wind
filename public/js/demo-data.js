@@ -5,22 +5,30 @@
  * In production on Cloudflare Pages, live endpoints always take precedence.
  */
 
-function generateHourlySeries(nowMs, profile) {
+function generateHourlySeries(nowMs, profile, totalHours = 240) {
   const points = [];
   const start = new Date(nowMs);
   start.setMinutes(0, 0, 0);
-  for (let i = 0; i < 48; i++) {
+  // Multi-day synoptic weather envelopes so the 10-day consensus bar shows realistic calm & windy fronts
+  const dayEnvelopes = [1.0, 0.34, 0.28, 0.62, 1.15, 0.92, 1.25, 0.72, 0.32, 0.46];
+  for (let i = 0; i < totalHours; i++) {
     const d = new Date(start.getTime() + i * 3600_000);
     const localHour = d.getHours();
     const pad = (n) => String(n).padStart(2, '0');
     const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(localHour)}:00`;
 
-    const wave = Math.sin(((i - 2) / 12) * Math.PI) * profile.amp + profile.base;
-    const bias = profile.modelBias || 0;
-    const windMph = Math.max(2, Math.round((wave + bias) * 10) / 10);
-    const gustMph = Math.round((windMph + profile.gustAdd + Math.abs(Math.sin(i * 0.7)) * 2.5) * 10) / 10;
-    const dirDeg = Math.round((profile.dir + Math.sin(i * 0.25) * 14 + 360) % 360);
-    const tempF = Math.round(47 + Math.sin(((localHour - 9) / 24) * Math.PI * 2) * 5);
+    const dayIdx = Math.min(dayEnvelopes.length - 1, Math.floor(i / 24));
+    const nextDayIdx = Math.min(dayEnvelopes.length - 1, dayIdx + 1);
+    const dayFrac = (i % 24) / 24;
+    const envelope = dayEnvelopes[dayIdx] * (1 - dayFrac) + dayEnvelopes[nextDayIdx] * dayFrac;
+
+    const diurnal = Math.sin(((i - 2) / 12) * Math.PI) * profile.amp;
+    const raw = (profile.base + diurnal) * envelope + (profile.modelBias || 0);
+    const windMph = Math.max(1.8, Math.round(raw * 10) / 10);
+    const gustMph = Math.round((windMph + profile.gustAdd * Math.max(0.45, envelope) + Math.abs(Math.sin(i * 0.7)) * 2.2) * 10) / 10;
+    const dirShift = dayIdx >= 4 && dayIdx <= 6 ? -18 : dayIdx >= 8 ? 140 : 0;
+    const dirDeg = Math.round((profile.dir + dirShift + Math.sin(i * 0.25) * 14 + 360) % 360);
+    const tempF = Math.round(47 + Math.sin(((localHour - 9) / 24) * Math.PI * 2) * 5 + (dayIdx % 3) - 1);
 
     points.push({
       time: iso,
@@ -28,11 +36,28 @@ function generateHourlySeries(nowMs, profile) {
       gustMph,
       dirDeg,
       tempF,
-      precipIn: localHour >= 17 && localHour <= 20 ? 0.04 : 0,
-      cloudPct: 68,
+      precipIn: localHour >= 17 && localHour <= 20 && envelope > 0.9 ? 0.04 : 0,
+      cloudPct: envelope > 0.85 ? 78 : 42,
     });
   }
   return points;
+}
+
+function generateDemoDaily(nowMs, totalDays = 10) {
+  const days = [];
+  const start = new Date(nowMs);
+  start.setHours(0, 0, 0, 0);
+  const pad = (n) => String(n).padStart(2, '0');
+  for (let i = 0; i < totalDays; i++) {
+    const d = new Date(start.getTime() + i * 86400_000);
+    const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    days.push({
+      date,
+      sunrise: `${date}T07:54`,
+      sunset: `${date}T16:20`,
+    });
+  }
+  return days;
 }
 
 function buildDemoCamDataUri(title, subtitle, windMph, dirCardinal) {
@@ -320,6 +345,7 @@ export function buildDemoBundle(scenario = 'southerly') {
     forecast: {
       ok: true,
       spot: { id: 'central', label: 'Central Lake (SR-520 / Kirkland / Buoy)', lat: 47.646, lon: -122.246 },
+      daily: generateDemoDaily(now, 10),
       models: [
         {
           key: 'hrrr',
@@ -328,13 +354,14 @@ export function buildDemoBundle(scenario = 'southerly') {
           shortName: 'HRRR',
           provider: 'NOAA',
           resolution: '3 km',
+          horizonHours: 48,
           points: generateHourlySeries(now, {
             base: isLight ? 5.5 : isNuking ? 18 : 11.5,
             amp: isLight ? 2.2 : 5.2,
             gustAdd: isLight ? 2.5 : 5.0,
             dir: baseDir,
             modelBias: 0.6,
-          }),
+          }, 48),
         },
         {
           key: 'ecmwf',
@@ -343,13 +370,14 @@ export function buildDemoBundle(scenario = 'southerly') {
           shortName: 'ECMWF',
           provider: 'ECMWF',
           resolution: '9 km',
+          horizonHours: 240,
           points: generateHourlySeries(now, {
             base: isLight ? 5.0 : isNuking ? 17 : 10.8,
             amp: isLight ? 2.0 : 4.5,
             gustAdd: isLight ? 2.2 : 4.5,
             dir: baseDir - 6,
             modelBias: -0.3,
-          }),
+          }, 240),
         },
         {
           key: 'gfs',
@@ -358,13 +386,14 @@ export function buildDemoBundle(scenario = 'southerly') {
           shortName: 'GFS',
           provider: 'NOAA',
           resolution: '13–25 km',
+          horizonHours: 240,
           points: generateHourlySeries(now, {
             base: isLight ? 4.8 : isNuking ? 16.5 : 10.0,
             amp: isLight ? 1.8 : 4.2,
             gustAdd: isLight ? 2.0 : 4.2,
             dir: baseDir + 5,
             modelBias: -0.8,
-          }),
+          }, 240),
         },
         {
           key: 'hrdps',
@@ -373,13 +402,14 @@ export function buildDemoBundle(scenario = 'southerly') {
           shortName: 'HRDPS',
           provider: 'CMC Canada',
           resolution: '2.5 km',
+          horizonHours: 48,
           points: generateHourlySeries(now, {
             base: isLight ? 6.0 : isNuking ? 19.2 : 12.2,
             amp: isLight ? 2.5 : 5.6,
             gustAdd: isLight ? 2.8 : 5.4,
             dir: baseDir - 2,
             modelBias: 1.0,
-          }),
+          }, 48),
         },
       ],
       fetchedAt: new Date(now).toISOString(),

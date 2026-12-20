@@ -42,6 +42,194 @@ function formatHourShort(isoStr) {
   return h > 12 ? `${h - 12}p` : `${h}a`;
 }
 
+function formatDayShortFromIso(isoStr) {
+  const m = String(isoStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const wd = d.toLocaleDateString('en-US', { weekday: 'short' });
+  return `${wd} ${d.getDate()}`;
+}
+
+/**
+ * Render the Windy-style 10-day "at a glance" consensus wind strength bar with clickable day headers
+ * and an interactive sliding viewport thumb that pans the 36-hour detail chart below.
+ */
+export function renderConsensusHorizonBar(
+  container,
+  horizon,
+  windowStartIdx = 0,
+  windowHours = 36,
+  selectedGlobalIdx = 0,
+  unit = 'mph',
+  onPan = null
+) {
+  if (!container) return;
+  const hours = horizon?.hours || [];
+  const days = horizon?.days || [];
+  if (!hours.length || !days.length) {
+    container.innerHTML = '';
+    return;
+  }
+
+  const total = hours.length;
+  const maxStart = Math.max(0, total - windowHours);
+  const clampedStart = Math.max(0, Math.min(windowStartIdx, maxStart));
+  const clampedSel = Math.max(0, Math.min(selectedGlobalIdx, total - 1));
+  const selectedDayKey = hours[clampedSel]?.dateKey;
+
+  // Build crisp continuous CSS linear-gradient from hourly consensus colors
+  const denom = Math.max(1, total - 1);
+  const gradientStops = hours
+    .map((h, i) => `${h.colorHex} ${((i / denom) * 100).toFixed(2)}%`)
+    .join(', ');
+
+  // Proportional day divider ticks
+  const dayDividers = days
+    .slice(1)
+    .map((d) => {
+      const pct = ((d.startIdx / Math.max(1, total)) * 100).toFixed(2);
+      return `<span class="horizon-day-tick" style="left:${pct}%"></span>`;
+    })
+    .join('');
+
+  const thumbLeftPct = (clampedStart / Math.max(1, total)) * 100;
+  const thumbWidthPct = Math.min(100 - thumbLeftPct, (Math.min(windowHours, total) / Math.max(1, total)) * 100);
+  const cursorPct = (clampedSel / Math.max(1, total - 1)) * 100;
+  const unitLbl = formatUnitLabel(unit);
+
+  const dayBtnsHtml = days
+    .map((d, idx) => {
+      const isSelected = d.dateKey === selectedDayKey;
+      const peakStr = `${formatSpeed(d.peakWindMph, unit, 0)} ${unitLbl}`;
+      return `
+        <button
+          type="button"
+          class="horizon-day-btn ${d.isFoilable ? 'foilable' : 'calm'} ${isSelected ? 'active' : ''}"
+          data-horizon-day="${idx}"
+          title="${d.weekdayShort} ${d.monthShort} ${d.dayNum} · Peak consensus ${peakStr}"
+        >
+          <span class="horizon-day-wd">${d.weekdayShort}</span>
+          <span class="horizon-day-num mono">${d.dayNum}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  const scaleMarks = [
+    { mph: 0, label: formatSpeed(0, unit, 0), hex: '#46698a' },
+    { mph: 8, label: `${formatSpeed(8, unit, 0)} Foil`, hex: '#2cb9cc' },
+    { mph: 12, label: `${formatSpeed(12, unit, 0)} Prime`, hex: '#22cc6c' },
+    { mph: 18, label: `${formatSpeed(18, unit, 0)} Lit`, hex: '#c8dd20' },
+    { mph: 25, label: `${formatSpeed(25, unit, 0)}+`, hex: '#f7941d' },
+  ];
+
+  container.innerHTML = `
+    <div class="horizon-top-row">
+      <div class="horizon-days" style="grid-template-columns: repeat(${days.length}, minmax(0, 1fr));">
+        ${dayBtnsHtml}
+      </div>
+    </div>
+    <div
+      class="horizon-bar-track"
+      role="slider"
+      tabindex="0"
+      aria-label="Scrub across ${days.length}-day consensus wind forecast"
+      aria-valuemin="0"
+      aria-valuemax="${total - 1}"
+      aria-valuenow="${clampedSel}"
+    >
+      <div class="horizon-bar-fill" style="background: linear-gradient(90deg, ${gradientStops});">
+        ${dayDividers}
+      </div>
+      <div
+        class="horizon-thumb"
+        style="left:${thumbLeftPct.toFixed(2)}%; width:${Math.max(8, thumbWidthPct).toFixed(2)}%;"
+        title="Active ${Math.min(windowHours, total)}h detail window"
+      ></div>
+      <div
+        class="horizon-cursor-ring"
+        style="left:${Math.max(1.5, Math.min(98.5, cursorPct)).toFixed(2)}%;"
+        aria-hidden="true"
+      ></div>
+    </div>
+    <div class="horizon-scale-row">
+      <div class="horizon-scale-pills">
+        ${scaleMarks
+          .map(
+            (m) =>
+              `<span class="horizon-scale-item"><span class="horizon-scale-dot" style="background:${m.hex}"></span>${m.label}</span>`
+          )
+          .join('')}
+        <span class="horizon-scale-unit mono">(${unitLbl})</span>
+      </div>
+      ${
+        clampedStart > 0
+          ? '<button type="button" class="horizon-now-btn" data-horizon-reset="1">← Back to Now</button>'
+          : '<span class="horizon-drag-hint">Tap day or scrub bar</span>'
+      }
+    </div>
+  `;
+
+  if (typeof onPan !== 'function') return;
+
+  container.querySelectorAll('[data-horizon-day]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const d = days[Number(btn.dataset.horizonDay)];
+      if (!d) return;
+      // Show the selected day cleanly inside the 36h chart, focusing on its peak or midday hour
+      const targetFocus = d.peakIdx ?? d.startIdx;
+      const newStart = Math.max(0, Math.min(maxStart, d.startIdx));
+      onPan(newStart, targetFocus);
+    });
+  });
+
+  const resetBtn = container.querySelector('[data-horizon-reset]');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => onPan(0, 0));
+  }
+
+  const track = container.querySelector('.horizon-bar-track');
+  if (track) {
+    const scrubToClientX = (clientX) => {
+      const rect = track.getBoundingClientRect();
+      if (!rect.width) return;
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const targetIdx = Math.round(frac * (total - 1));
+      const newStart = Math.max(0, Math.min(maxStart, targetIdx - Math.floor(windowHours / 3)));
+      onPan(newStart, targetIdx);
+    };
+
+    let dragging = false;
+    track.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      track.setPointerCapture?.(e.pointerId);
+      scrubToClientX(e.clientX);
+    });
+    track.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      scrubToClientX(e.clientX);
+    });
+    const endDrag = () => {
+      dragging = false;
+    };
+    track.addEventListener('pointerup', endDrag);
+    track.addEventListener('pointercancel', endDrag);
+    track.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const nextIdx = Math.min(total - 1, clampedSel + 6);
+        const newStart = Math.max(0, Math.min(maxStart, nextIdx - Math.floor(windowHours / 3)));
+        onPan(newStart, nextIdx);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const prevIdx = Math.max(0, clampedSel - 6);
+        const newStart = Math.max(0, Math.min(maxStart, prevIdx - Math.floor(windowHours / 3)));
+        onPan(newStart, prevIdx);
+      }
+    });
+  }
+}
+
 /**
  * Render an interactive multi-model SVG wind line chart with horizontal wind-rating bands
  * (Foilable / Prime / Lit / Nuking), vertical W1/W2 window highlights, and dotted gust curves for all models.
@@ -53,7 +241,8 @@ export function renderMultiModelChart(
   selectedIndex = 0,
   onSelectHour = null,
   windows = [],
-  onSelectWindow = null
+  onSelectWindow = null,
+  timesOverride = null
 ) {
   if (!container) return;
   const activeModels = (models || []).filter((m) => m.points && m.points.length > 0);
@@ -62,13 +251,24 @@ export function renderMultiModelChart(
     return;
   }
 
-  const now = Date.now();
-  const basePoints = activeModels[0].points;
-  let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
-  if (startIdx < 0) startIdx = 0;
-
-  const hoursCount = Math.min(36, basePoints.length - startIdx);
-  const times = basePoints.slice(startIdx, startIdx + hoursCount).map((p) => p.time);
+  let times;
+  if (Array.isArray(timesOverride) && timesOverride.length > 0) {
+    times = timesOverride;
+  } else {
+    const now = Date.now();
+    // Pick longest available model for base axis so mixed 48h/240h horizons never truncate early
+    const baseModel = [...activeModels].sort((a, b) => b.points.length - a.points.length)[0];
+    const basePoints = baseModel.points;
+    let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
+    if (startIdx < 0) startIdx = 0;
+    const count = Math.min(36, basePoints.length - startIdx);
+    times = basePoints.slice(startIdx, startIdx + count).map((p) => p.time);
+  }
+  const hoursCount = times.length;
+  if (!hoursCount) {
+    container.innerHTML = '<div class="empty-state">No forecast points in selected window.</div>';
+    return;
+  }
 
   let maxMph = 18;
   for (const model of activeModels) {
@@ -217,11 +417,22 @@ export function renderMultiModelChart(
   });
 
   const xTicks = [];
+  let lastDayTagged = '';
   for (let i = 0; i < hoursCount; i += 4) {
-    const lbl = formatHourShort(times[i]);
+    const t = times[i];
+    const lbl = formatHourShort(t);
+    const dateKey = String(t).slice(0, 10);
+    const showDay = i === 0 || dateKey !== lastDayTagged;
+    lastDayTagged = dateKey;
+    const x = xOf(i).toFixed(1);
     xTicks.push(
-      `<text x="${xOf(i).toFixed(1)}" y="${H - 10}" text-anchor="middle" class="chart-axis-text">${lbl}</text>`
+      `<text x="${x}" y="${H - 14}" text-anchor="middle" class="chart-axis-text">${lbl}</text>`
     );
+    if (showDay) {
+      xTicks.push(
+        `<text x="${x}" y="${H - 2}" text-anchor="middle" class="chart-axis-day">${formatDayShortFromIso(t)}</text>`
+      );
+    }
   }
 
   const colW = plotW / Math.max(1, hoursCount);

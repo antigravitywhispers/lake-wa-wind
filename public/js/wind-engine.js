@@ -523,7 +523,7 @@ export function selectPrimaryReading({ buoy, ssp, wsdotStations = [], areaStatio
 /**
  * Scan multi-model forecast consensus for upcoming wingable/foilable windows (>= 8 mph baseline).
  */
-export function findFoilingWindows(models = [], maxHoursAhead = 48) {
+export function findFoilingWindows(models = [], maxHoursAhead = 48, maxWindows = 4) {
   if (!models.length) return [];
   const baseModel = models.find((m) => m.points?.length > 0);
   if (!baseModel) return [];
@@ -602,7 +602,181 @@ export function findFoilingWindows(models = [], maxHoursAhead = 48) {
   }
   if (current) windows.push(current);
 
-  return windows.slice(0, 4);
+  return windows.slice(0, maxWindows);
+}
+
+/**
+ * Windy-inspired continuous wind-speed color ramp (mph) for the 10-day consensus bar and vector map.
+ */
+export const WIND_COLOR_STOPS = [
+  { mph: 0, r: 70, g: 105, b: 138 },   // Calm slate blue
+  { mph: 5, r: 79, g: 132, b: 176 },   // Light cool blue
+  { mph: 8, r: 44, g: 185, b: 204 },   // 8 mph foiling baseline cyan
+  { mph: 12, r: 34, g: 204, b: 108 },  // Prime wing/windsurf emerald green
+  { mph: 16, r: 136, g: 224, b: 42 },  // Strong lime
+  { mph: 20, r: 234, g: 218, b: 28 },  // Lit yellow
+  { mph: 25, r: 247, g: 148, b: 29 },  // High wind orange
+  { mph: 30, r: 232, g: 68, b: 36 },   // Storm red-orange
+  { mph: 40, r: 190, g: 34, b: 108 },  // Extreme magenta
+];
+
+function toHexByte(n) {
+  return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+}
+
+export function windSpeedToColor(mph) {
+  if (mph === null || mph === undefined || Number.isNaN(Number(mph))) {
+    return { r: 90, g: 112, b: 132, css: 'rgb(90, 112, 132)', hex: '#5a7084' };
+  }
+  const v = Math.max(0, Number(mph));
+  const stops = WIND_COLOR_STOPS;
+  if (v <= stops[0].mph) {
+    const s = stops[0];
+    return { r: s.r, g: s.g, b: s.b, css: `rgb(${s.r}, ${s.g}, ${s.b})`, hex: `#${toHexByte(s.r)}${toHexByte(s.g)}${toHexByte(s.b)}` };
+  }
+  const last = stops[stops.length - 1];
+  if (v >= last.mph) {
+    return { r: last.r, g: last.g, b: last.b, css: `rgb(${last.r}, ${last.g}, ${last.b})`, hex: `#${toHexByte(last.r)}${toHexByte(last.g)}${toHexByte(last.b)}` };
+  }
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (v >= a.mph && v <= b.mph) {
+      const t = (v - a.mph) / (b.mph - a.mph);
+      const r = Math.round(a.r + (b.r - a.r) * t);
+      const g = Math.round(a.g + (b.g - a.g) * t);
+      const bl = Math.round(a.b + (b.b - a.b) * t);
+      return {
+        r,
+        g,
+        b: bl,
+        css: `rgb(${r}, ${g}, ${bl})`,
+        hex: `#${toHexByte(r)}${toHexByte(g)}${toHexByte(bl)}`,
+      };
+    }
+  }
+  return { r: last.r, g: last.g, b: last.b, css: `rgb(${last.r}, ${last.g}, ${last.b})`, hex: `#${toHexByte(last.r)}${toHexByte(last.g)}${toHexByte(last.b)}` };
+}
+
+const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Build a multi-day (up to 10-day / 240h) hourly consensus timeline and per-day summary strip
+ * across all enabled forecast models (gracefully blending 48h high-res + 10-day global models).
+ */
+export function buildConsensusHorizon(models = [], nowMs = Date.now(), maxHours = 240) {
+  const activeModels = (models || []).filter((m) => Array.isArray(m.points) && m.points.length > 0);
+  if (!activeModels.length) {
+    return { hours: [], days: [], totalHours: 0 };
+  }
+
+  const minTs = nowMs - 3600_000;
+  const maxTs = nowMs + maxHours * 3600_000;
+  const byTime = new Map();
+
+  for (const model of activeModels) {
+    for (const pt of model.points) {
+      if (!pt || !pt.time) continue;
+      const ts = Date.parse(pt.time);
+      if (Number.isNaN(ts) || ts < minTs || ts > maxTs) continue;
+      if (pt.windMph == null && pt.gustMph == null) continue;
+      if (!byTime.has(pt.time)) {
+        byTime.set(pt.time, { time: pt.time, ts, winds: [], gusts: [], dirs: [] });
+      }
+      const b = byTime.get(pt.time);
+      if (pt.windMph != null) b.winds.push(Number(pt.windMph));
+      if (pt.gustMph != null) b.gusts.push(Number(pt.gustMph));
+      if (pt.dirDeg != null) b.dirs.push(Number(pt.dirDeg));
+    }
+  }
+
+  const hours = [...byTime.values()]
+    .sort((a, b) => a.ts - b.ts)
+    .slice(0, maxHours)
+    .map((b) => {
+      const avgWindMph = b.winds.length
+        ? Math.round((b.winds.reduce((s, v) => s + v, 0) / b.winds.length) * 10) / 10
+        : null;
+      const maxWindMph = b.winds.length ? Math.round(Math.max(...b.winds) * 10) / 10 : null;
+      const avgGustMph = b.gusts.length
+        ? Math.round((b.gusts.reduce((s, v) => s + v, 0) / b.gusts.length) * 10) / 10
+        : avgWindMph;
+      let dirDeg = null;
+      if (b.dirs.length) {
+        const sinSum = b.dirs.reduce((s, d) => s + Math.sin((d * Math.PI) / 180), 0);
+        const cosSum = b.dirs.reduce((s, d) => s + Math.cos((d * Math.PI) / 180), 0);
+        dirDeg = ((Math.atan2(sinSum, cosSum) * 180) / Math.PI + 360) % 360;
+      }
+      const effMph = computeEffectiveWindMph(avgWindMph, avgGustMph);
+      const tier = classifyWindTier(avgWindMph, avgGustMph);
+      const color = windSpeedToColor(effMph ?? avgWindMph);
+      const dateMatch = String(b.time).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):/);
+      const dateKey = dateMatch ? dateMatch[1] : new Date(b.ts).toISOString().slice(0, 10);
+      const hourOfDay = dateMatch ? Number(dateMatch[2]) : new Date(b.ts).getHours();
+
+      return {
+        time: b.time,
+        ts: b.ts,
+        dateKey,
+        hourOfDay,
+        avgWindMph,
+        maxWindMph,
+        avgGustMph,
+        effMph,
+        dirDeg,
+        dirCardinal: degToCardinal(dirDeg),
+        tier,
+        colorHex: color.hex,
+        colorCss: color.css,
+        modelCount: b.winds.length,
+      };
+    });
+
+  const days = [];
+  const dayMap = new Map();
+  for (let i = 0; i < hours.length; i++) {
+    const h = hours[i];
+    let day = dayMap.get(h.dateKey);
+    if (!day) {
+      const m = h.dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const dObj = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(h.ts);
+      day = {
+        dateKey: h.dateKey,
+        weekdayShort: WEEKDAYS_SHORT[dObj.getDay()],
+        monthShort: MONTHS_SHORT[dObj.getMonth()],
+        dayNum: dObj.getDate(),
+        startIdx: i,
+        endIdx: i,
+        peakIdx: i,
+        peakWindMph: h.avgWindMph ?? 0,
+        peakGustMph: h.avgGustMph ?? 0,
+        peakEffMph: h.effMph ?? 0,
+        foilableHours: 0,
+      };
+      dayMap.set(h.dateKey, day);
+      days.push(day);
+    }
+    day.endIdx = i;
+    if (h.tier.foilable) day.foilableHours += 1;
+    if ((h.effMph ?? 0) > day.peakEffMph) {
+      day.peakEffMph = h.effMph ?? 0;
+      day.peakWindMph = h.avgWindMph ?? 0;
+      day.peakGustMph = h.avgGustMph ?? 0;
+      day.peakIdx = i;
+    }
+  }
+
+  for (const day of days) {
+    day.peakTier = classifyWindTier(day.peakWindMph, day.peakGustMph);
+    day.isFoilable = day.foilableHours >= 2 || day.peakTier.foilable;
+  }
+
+  return {
+    hours,
+    days,
+    totalHours: hours.length,
+  };
 }
 
 /**

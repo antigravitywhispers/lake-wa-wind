@@ -1154,6 +1154,244 @@ a:hover {
   color: var(--ink-muted);
 }
 
+/* ---------- 10-Day "At a Glance" Consensus Horizon Bar ---------- */
+
+.horizon-strip {
+  margin: 6px 0 12px;
+  padding: 10px 10px 9px;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+}
+
+.horizon-strip:empty {
+  display: none;
+}
+
+.horizon-days {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.horizon-day-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ink-muted);
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  min-width: 0;
+}
+
+.horizon-day-btn:hover {
+  background: var(--bg-subtle);
+}
+
+.horizon-day-btn.foilable {
+  color: var(--wind-baseline);
+}
+
+.horizon-day-btn.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  color: var(--accent-ink);
+}
+
+.horizon-day-btn.foilable.active {
+  color: var(--wind-baseline);
+  border-color: color-mix(in srgb, var(--wind-baseline) 55%, transparent);
+  background: color-mix(in srgb, var(--wind-baseline-bg) 82%, var(--surface));
+}
+
+.horizon-day-wd {
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.1;
+  text-transform: capitalize;
+}
+
+.horizon-day-num {
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.horizon-bar-track {
+  position: relative;
+  height: 20px;
+  border-radius: 999px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.horizon-bar-track:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.horizon-bar-fill {
+  position: absolute;
+  inset: 2px 0;
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.horizon-day-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.32);
+  pointer-events: none;
+}
+
+.horizon-thumb {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 1px 5px rgba(8, 22, 34, 0.38);
+  pointer-events: none;
+  transition: left 0.08s linear, width 0.08s linear;
+}
+
+.horizon-cursor-ring {
+  position: absolute;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid #ffffff;
+  background: rgba(15, 23, 42, 0.28);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.horizon-scale-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-top: 8px;
+  font-size: 0.69rem;
+  color: var(--ink-secondary);
+}
+
+.horizon-scale-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+}
+
+.horizon-scale-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.horizon-scale-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.horizon-scale-unit {
+  color: var(--ink-muted);
+  font-size: 0.67rem;
+}
+
+.horizon-drag-hint {
+  color: var(--ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.horizon-now-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.horizon-now-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.forecast-day-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+}
+
+.forecast-day-header.hidden {
+  display: none;
+}
+
+.forecast-day-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.forecast-day-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.forecast-sun-meta {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.forecast-day-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
+.chart-axis-day {
+  fill: var(--accent-ink);
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 700;
+}
+
 .windows-strip {
   display: grid;
   grid-template-columns: 1fr;
@@ -1402,6 +1640,10 @@ a:hover {
   border-radius: 9px;
   padding: 6px 8px;
   min-width: 0;
+}
+
+.model-readout-pill.out-of-range {
+  opacity: 0.56;
 }
 
 .model-readout-head {

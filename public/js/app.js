@@ -9,6 +9,7 @@ import {
   recommendWetsuit,
   selectPrimaryReading,
   findFoilingWindows,
+  buildConsensusHorizon,
   assessReadingFreshness,
   summarizeNext3Hours,
   classifyCamFreshness,
@@ -24,6 +25,7 @@ import {
   QUIVER_BOARDS,
 } from './wind-engine.js';
 import {
+  renderConsensusHorizonBar,
   renderMultiModelChart,
   renderBuoyHistoryChart,
   renderTempHistoryChart,
@@ -77,6 +79,7 @@ const state = {
   theme: localStorage.getItem('lww_theme') || 'light',
   spot: 'central',
   hiddenModels: new Set(),
+  forecastWindowStartIdx: 0,
   selectedHourIdx: 0,
   selectedMapStationKey: null,
   historyHours: 12,
@@ -131,9 +134,9 @@ function formatHourLabel(iso) {
   const m = String(iso || '').match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):/);
   if (!m) return iso || '—';
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]));
-  const day = d.toLocaleDateString('en-US', { weekday: 'short' });
+  const wd = d.toLocaleDateString('en-US', { weekday: 'short' });
   const hr = d.toLocaleTimeString('en-US', { hour: 'numeric' });
-  return `${day} ${hr}`;
+  return `${wd} ${d.getDate()} · ${hr}`;
 }
 
 function miniArrowSvg(dirDeg) {
@@ -299,6 +302,8 @@ async function loadForecastSpot(spotKey) {
     const buildDemoBundle = await loadDemoBuilder();
     const demo = buildDemoBundle(state.demoScenario);
     state.data.forecast = demo.forecast;
+    state.forecastWindowStartIdx = 0;
+    state.selectedHourIdx = 0;
     renderForecast();
     return;
   }
@@ -306,6 +311,7 @@ async function loadForecastSpot(spotKey) {
   const forecast = await fetchJsonSafe(`/api/forecast?spot=${encodeURIComponent(spotKey)}`, 9000);
   if (forecast?.ok) {
     state.data.forecast = forecast;
+    state.forecastWindowStartIdx = 0;
     state.selectedHourIdx = 0;
     saveLiveCache(state.data, state.spot);
     renderForecast();
@@ -507,12 +513,12 @@ function renderHeroAndStations() {
             <strong>Next 3h Forecast</strong>
             <span class="brief-3h-trend">${escapeHtml(brief3h.trend)}${rangeStr ? ` · ${escapeHtml(rangeStr)} ${escapeHtml(brief3h.dominantCardinal)}` : ''}</span>
           </div>
-          <button type="button" id="brief3hMoreBtn" class="brief-3h-link">36h Forecast →</button>
+          <button type="button" id="brief3hMoreBtn" class="brief-3h-link">10-Day Forecast →</button>
         </div>
         <div class="brief-3h-grid">
           ${brief3h.hours
             .map((h) => {
-              const hrLabel = formatHourLabel(h.time).replace(/^[A-Za-z]+\s+/, '');
+              const hrLabel = formatHourLabel(h.time).replace(/^.*·\s*/, '');
               return `
                 <div class="brief-3h-item ${h.tier.tier}">
                   <div class="brief-3h-hr">${escapeHtml(hrLabel)}</div>
@@ -1016,6 +1022,11 @@ function renderForecast() {
   const models = allModels.filter((m) => !state.hiddenModels.has(m.key));
 
   if (allModels.length && !models.length) {
+    if ($('forecastHorizonBar')) $('forecastHorizonBar').innerHTML = '';
+    if ($('forecastDayHeader')) {
+      $('forecastDayHeader').classList.add('hidden');
+      $('forecastDayHeader').innerHTML = '';
+    }
     $('forecastChart').innerHTML = '<div class="empty-state">All forecast models are hidden — check one or more models above.</div>';
     $('selectedHourBar').innerHTML = '<span>No forecast models selected.</span>';
     $('foilingWindows').innerHTML = '<div class="empty-state">Enable at least one forecast model above to see foiling windows.</div>';
@@ -1025,18 +1036,86 @@ function renderForecast() {
     return;
   }
 
-  // Align 36 hours for chart, selected bar, window highlights & matrix
-  const basePoints = models[0]?.points || [];
+  // Build full 10-day (up to 240h) consensus horizon across enabled models
   const now = Date.now();
-  let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
-  if (startIdx < 0) startIdx = 0;
-  const hours = basePoints.slice(startIdx, startIdx + 36).map((p) => p.time);
+  const horizon = buildConsensusHorizon(models, now, 240);
+  const allTimes = horizon.hours.map((h) => h.time);
+  const windowHours = Math.min(36, Math.max(1, allTimes.length));
+  const maxStartIdx = Math.max(0, allTimes.length - windowHours);
+  state.forecastWindowStartIdx = Math.max(0, Math.min(state.forecastWindowStartIdx, maxStartIdx));
+
+  const hours = allTimes.slice(state.forecastWindowStartIdx, state.forecastWindowStartIdx + windowHours);
   const selIdx = hours.length ? Math.max(0, Math.min(state.selectedHourIdx, hours.length - 1)) : 0;
+  state.selectedHourIdx = selIdx;
+  const selectedGlobalIdx = state.forecastWindowStartIdx + selIdx;
 
-  // 1. Foiling Windows (>= 8 mph) linked to chart W1/W2 brackets
-  const windows = findFoilingWindows(models, 48);
+  // 0. 10-Day "At a Glance" Consensus Colored Bar
+  renderConsensusHorizonBar(
+    $('forecastHorizonBar'),
+    horizon,
+    state.forecastWindowStartIdx,
+    windowHours,
+    selectedGlobalIdx,
+    state.unit,
+    (newStartIdx, targetGlobalIdx) => {
+      state.forecastWindowStartIdx = Math.max(0, Math.min(maxStartIdx, newStartIdx));
+      const rel = targetGlobalIdx - state.forecastWindowStartIdx;
+      state.selectedHourIdx = Math.max(0, Math.min(windowHours - 1, rel));
+      renderForecast();
+    }
+  );
 
-  // 2. Interactive SVG Multi-Model Chart (at top of Forecast tab with rating bands + linkified W1/W2 chips)
+  // Day Context Header (selected date + sunrise/sunset + model availability)
+  const dayHeaderEl = $('forecastDayHeader');
+  if (dayHeaderEl) {
+    const selHorizonHour = horizon.hours[selectedGlobalIdx];
+    if (selHorizonHour) {
+      const mDate = String(selHorizonHour.dateKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const dObj = mDate ? new Date(Number(mDate[1]), Number(mDate[2]) - 1, Number(mDate[3])) : new Date(selHorizonHour.ts);
+      const dayTitle = dObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      const dailyMatch = (fc?.daily || []).find((d) => d.date === selHorizonHour.dateKey);
+      const formatSunTime = (iso) => {
+        const tm = String(iso || '').match(/T(\d{2}):(\d{2})/);
+        if (!tm) return null;
+        const h24 = Number(tm[1]);
+        const h12 = h24 === 0 ? 12 : h24 > 12 ? h24 - 12 : h24;
+        const ampm = h24 >= 12 ? 'PM' : 'AM';
+        return `${h12}:${tm[2]} ${ampm}`;
+      };
+      const riseStr = dailyMatch?.sunrise ? formatSunTime(dailyMatch.sunrise) : null;
+      const setStr = dailyMatch?.sunset ? formatSunTime(dailyMatch.sunset) : null;
+      const sunHtml =
+        riseStr && setStr
+          ? `<span class="forecast-sun-meta mono">☀ ${escapeHtml(riseStr)} · ☾ ${escapeHtml(setStr)}</span>`
+          : '';
+      const activeAtHour = selHorizonHour.modelCount || 0;
+      const rangeNote =
+        activeAtHour < models.length
+          ? `${activeAtHour}/${models.length} models (long-range)`
+          : `${activeAtHour}/${models.length} models`;
+
+      dayHeaderEl.classList.remove('hidden');
+      dayHeaderEl.innerHTML = `
+        <div class="forecast-day-left">
+          <strong class="forecast-day-title">${escapeHtml(dayTitle)}</strong>
+          ${sunHtml}
+        </div>
+        <div class="forecast-day-right mono">
+          <span>${windowHours}h detail</span>
+          <span>·</span>
+          <span>${escapeHtml(rangeNote)}</span>
+        </div>
+      `;
+    } else {
+      dayHeaderEl.classList.add('hidden');
+      dayHeaderEl.innerHTML = '';
+    }
+  }
+
+  // 1. Foiling Windows (>= 8 mph) across full 10-day horizon linked to chart W1/W2 brackets
+  const windows = findFoilingWindows(models, 240, 8);
+
+  // 2. Interactive SVG Multi-Model Chart (36h slice synced to 10-day consensus bar)
   renderMultiModelChart(
     $('forecastChart'),
     models,
@@ -1064,10 +1143,11 @@ function renderForecast() {
         card.classList.add('just-linked');
         setTimeout(() => card.classList.remove('just-linked'), 1600);
       }
-    }
+    },
+    hours
   );
 
-  // 3. Rated Foiling Windows cards linked directly to W1/W2 markers above
+  // 3. Rated Foiling Windows cards linked directly to W1/W2 markers & 10-day bar above
   const chartStartTs = hours.length ? Date.parse(hours[0]) : 0;
   const chartEndTs = hours.length ? Date.parse(hours[hours.length - 1]) : 0;
 
@@ -1084,15 +1164,16 @@ function renderForecast() {
             !Number.isNaN(wEndTs) &&
             wEndTs >= chartStartTs &&
             wStartTs <= chartEndTs;
+          const globalStartIdx = allTimes.indexOf(w.start);
+          const globalPeakIdx = w.peakTime ? allTimes.indexOf(w.peakTime) : globalStartIdx;
+          const targetGlobalIdx = globalPeakIdx !== -1 ? globalPeakIdx : Math.max(0, globalStartIdx);
           const sIdx = hours.indexOf(w.start);
           const eIdx = hours.indexOf(w.end);
-          const pIdx = w.peakTime ? hours.indexOf(w.peakTime) : -1;
           const i0 = inChart ? (sIdx !== -1 ? sIdx : 0) : -1;
           const i1 = inChart ? (eIdx !== -1 ? eIdx : hours.length - 1) : -1;
-          const jumpIdx = pIdx !== -1 ? pIdx : i0;
           const isActive = inChart && selIdx >= i0 && selIdx <= i1;
           return `
-            <button type="button" id="window-card-${idx}" class="window-card ${isActive ? 'active' : ''}" data-window-jump="${jumpIdx}" data-window-idx="${idx}">
+            <button type="button" id="window-card-${idx}" class="window-card ${isActive ? 'active' : ''}" data-window-global="${targetGlobalIdx}" data-window-idx="${idx}">
               <div>
                 <div class="window-head">
                   <span class="window-badge ${tier.tier} mono">W${idx + 1}</span>
@@ -1108,14 +1189,25 @@ function renderForecast() {
           `;
         })
         .join('')
-    : '<div class="empty-state">No 8+ mph wing/windsurf windows detected in the next 48 hours across models.</div>';
+    : '<div class="empty-state">No 8+ mph wing/windsurf windows detected across the 10-day forecast.</div>';
 
-  $('foilingWindows').querySelectorAll('[data-window-jump]').forEach((btn) => {
+  $('foilingWindows').querySelectorAll('[data-window-global]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const jumpIdx = Number(btn.dataset.windowJump);
-      if (jumpIdx >= 0 && jumpIdx < hours.length) {
-        state.selectedHourIdx = jumpIdx;
+      const targetGlobal = Number(btn.dataset.windowGlobal);
+      if (targetGlobal >= 0 && targetGlobal < allTimes.length) {
+        // Pan the 36h window if the clicked future window is outside the current viewport
+        if (
+          targetGlobal < state.forecastWindowStartIdx ||
+          targetGlobal >= state.forecastWindowStartIdx + windowHours
+        ) {
+          state.forecastWindowStartIdx = Math.max(
+            0,
+            Math.min(maxStartIdx, targetGlobal - Math.floor(windowHours / 3))
+          );
+        }
+        state.selectedHourIdx = Math.max(0, Math.min(windowHours - 1, targetGlobal - state.forecastWindowStartIdx));
         renderForecast();
+        $('forecastChart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     });
   });
@@ -1154,17 +1246,22 @@ function renderForecast() {
 
   const perModelHtml = perModelReadings
     .map((m) => {
+      const hasData = m.windMph != null || m.gustMph != null;
       const avgStr = m.windMph != null ? formatSpeed(m.windMph, state.unit, 1) : '—';
       const gustStr = m.gustMph != null ? formatSpeed(m.gustMph, state.unit, 1) : '—';
       const dirStr = m.dirDeg != null ? degToCardinal(m.dirDeg) : '';
       return `
-        <div class="model-readout-pill" data-model-readout="${escapeHtml(m.key)}" style="--model-col:${m.color}">
+        <div class="model-readout-pill ${hasData ? '' : 'out-of-range'}" data-model-readout="${escapeHtml(m.key)}" style="--model-col:${m.color}">
           <div class="model-readout-head">
             <span class="model-readout-name"><span class="model-dot" style="background:${m.color}"></span>${escapeHtml(m.shortName)}</span>
             ${dirStr ? `<span class="model-readout-dir mono">${escapeHtml(dirStr)}</span>` : ''}
           </div>
           <div class="model-readout-vals mono">
-            <strong>${avgStr}</strong> <small>avg</small> · G <strong>${gustStr}</strong> <small>${unitLbl}</small>
+            ${
+              hasData
+                ? `<strong>${avgStr}</strong> <small>avg</small> · G <strong>${gustStr}</strong> <small>${unitLbl}</small>`
+                : '<small>48h short-range only</small>'
+            }
           </div>
         </div>
       `;
