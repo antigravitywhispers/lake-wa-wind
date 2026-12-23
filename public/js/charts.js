@@ -529,7 +529,17 @@ export function renderMultiModelChart(
     updateForecastChartCursorInPlace(container, st);
 
     const metrics = getForecastChartMetrics(container, st);
-    if (syncScrollToWindow && !st.userScrolling && !st.dragging && metrics) {
+    if (syncScrollToWindow && !st.dragging && metrics) {
+      // Explicit external navigation (Back to Now, day pill, consensus bar, window card) cancels pending scroll settle
+      if (st.scrollIdleTimer) {
+        clearTimeout(st.scrollIdleTimer);
+        st.scrollIdleTimer = null;
+      }
+      if (st.scrollRaf) {
+        cancelAnimationFrame(st.scrollRaf);
+        st.scrollRaf = null;
+      }
+      st.userScrolling = false;
       const clamped = Math.max(0, Math.min(selectedIndex, st.hoursCount - 1));
       const targetLeft = computeForecastScrollLeft(metrics, st, windowStartIdx, clamped);
       if (Math.abs(metrics.scroller.scrollLeft - targetLeft) > 3) {
