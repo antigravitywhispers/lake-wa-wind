@@ -81,6 +81,7 @@ const state = {
   spot: 'central',
   hiddenModels: new Set(),
   forecastWindowStartIdx: 0,
+  forecastVisibleHours: 24,
   selectedHourIdx: 0,
   selectedMapStationKey: null,
   windSimEnabled: true,
@@ -1023,7 +1024,7 @@ function closeLightbox() {
   state.lightboxIdx = -1;
 }
 
-function renderForecast() {
+function renderForecast({ syncChartScroll = true, skipMatrix = false, skipWindows = false } = {}) {
   const fc = state.data.forecast;
   const allModels = fc?.models || [];
   const unitLbl = formatUnitLabel(state.unit);
@@ -1091,29 +1092,32 @@ function renderForecast() {
   const now = Date.now();
   const horizon = buildConsensusHorizon(models, now, 240);
   const allTimes = horizon.hours.map((h) => h.time);
-  const windowHours = Math.min(36, Math.max(1, allTimes.length));
-  const maxStartIdx = Math.max(0, allTimes.length - windowHours);
+  const visibleHours = Math.max(8, Math.min(allTimes.length || 1, state.forecastVisibleHours || 24));
+  const maxStartIdx = Math.max(0, allTimes.length - visibleHours);
   state.forecastWindowStartIdx = Math.max(0, Math.min(state.forecastWindowStartIdx, maxStartIdx));
 
-  const hours = allTimes.slice(state.forecastWindowStartIdx, state.forecastWindowStartIdx + windowHours);
-  const selIdx = hours.length ? Math.max(0, Math.min(state.selectedHourIdx, hours.length - 1)) : 0;
-  state.selectedHourIdx = selIdx;
-  const selectedGlobalIdx = state.forecastWindowStartIdx + selIdx;
+  const selectedGlobalIdx = allTimes.length
+    ? Math.max(0, Math.min(state.selectedHourIdx, allTimes.length - 1))
+    : 0;
+  state.selectedHourIdx = selectedGlobalIdx;
 
   // 0. 10-Day "At a Glance" Consensus Colored Bar
+  const handleHorizonPan = (newStartIdx, targetGlobalIdx) => {
+    const curVisible = Math.max(8, Math.min(allTimes.length || 1, state.forecastVisibleHours || 24));
+    const curMaxStart = Math.max(0, allTimes.length - curVisible);
+    state.forecastWindowStartIdx = Math.max(0, Math.min(curMaxStart, newStartIdx));
+    state.selectedHourIdx = Math.max(0, Math.min(Math.max(0, allTimes.length - 1), targetGlobalIdx));
+    renderForecast({ syncChartScroll: true });
+  };
+
   renderConsensusHorizonBar(
     $('forecastHorizonBar'),
     horizon,
     state.forecastWindowStartIdx,
-    windowHours,
+    visibleHours,
     selectedGlobalIdx,
     state.unit,
-    (newStartIdx, targetGlobalIdx) => {
-      state.forecastWindowStartIdx = Math.max(0, Math.min(maxStartIdx, newStartIdx));
-      const rel = targetGlobalIdx - state.forecastWindowStartIdx;
-      state.selectedHourIdx = Math.max(0, Math.min(windowHours - 1, rel));
-      renderForecast();
-    }
+    handleHorizonPan
   );
 
   // Day Context Header (selected date + sunrise/sunset + model availability)
@@ -1152,7 +1156,7 @@ function renderForecast() {
           ${sunHtml}
         </div>
         <div class="forecast-day-right mono">
-          <span>${windowHours}h detail</span>
+          <span>${visibleHours}h view</span>
           <span>·</span>
           <span>${escapeHtml(rangeNote)}</span>
         </div>
@@ -1166,25 +1170,25 @@ function renderForecast() {
   // 1. Foiling Windows (>= 8 mph) across full 10-day horizon linked to chart W1/W2 brackets
   const windows = findFoilingWindows(models, 240, 8);
 
-  // 2. Interactive SVG Multi-Model Chart (36h slice synced to 10-day consensus bar)
-  renderMultiModelChart(
+  // 2. Interactive Scrollable 10-Day SVG Multi-Model Chart (bidirectional sync with consensus bar)
+  const chartMeta = renderMultiModelChart(
     $('forecastChart'),
     models,
     state.unit,
-    selIdx,
-    (idx) => {
-      state.selectedHourIdx = idx;
-      renderForecast();
+    selectedGlobalIdx,
+    (globalIdx) => {
+      state.selectedHourIdx = Math.max(0, Math.min(allTimes.length - 1, globalIdx));
+      renderForecast({ syncChartScroll: false });
     },
     windows,
     (winIdx) => {
       const targetWin = windows[winIdx];
-      if (targetWin && hours.length) {
-        const pIdx = targetWin.peakTime ? hours.indexOf(targetWin.peakTime) : -1;
-        const sIdx = hours.indexOf(targetWin.start);
+      if (targetWin && allTimes.length) {
+        const pIdx = targetWin.peakTime ? allTimes.indexOf(targetWin.peakTime) : -1;
+        const sIdx = allTimes.indexOf(targetWin.start);
         const jumpIdx = pIdx !== -1 ? pIdx : sIdx !== -1 ? sIdx : 0;
         state.selectedHourIdx = jumpIdx;
-        renderForecast();
+        renderForecast({ syncChartScroll: false });
       }
       const card = document.getElementById(`window-card-${winIdx}`);
       if (card) {
@@ -1195,82 +1199,110 @@ function renderForecast() {
         setTimeout(() => card.classList.remove('just-linked'), 1600);
       }
     },
-    hours,
-    fc?.daily || []
+    allTimes,
+    fc?.daily || [],
+    {
+      windowStartIdx: state.forecastWindowStartIdx,
+      syncScrollToWindow: syncChartScroll,
+      onViewportScroll: (newStartIdx, focusGlobalIdx, visHrs, settled) => {
+        state.forecastVisibleHours = visHrs;
+        const nextMaxStart = Math.max(0, allTimes.length - visHrs);
+        state.forecastWindowStartIdx = Math.max(0, Math.min(nextMaxStart, newStartIdx));
+        state.selectedHourIdx = Math.max(0, Math.min(Math.max(0, allTimes.length - 1), focusGlobalIdx));
+        renderForecast({
+          syncChartScroll: false,
+          skipMatrix: !settled,
+          skipWindows: !settled,
+        });
+      },
+    }
   );
 
+  // Keep consensus bar thumb width matched to the measured visible chart span on first visible paint/resize
+  if (chartMeta?.visibleHours && chartMeta.visibleHours !== visibleHours) {
+    state.forecastVisibleHours = chartMeta.visibleHours;
+    renderConsensusHorizonBar(
+      $('forecastHorizonBar'),
+      horizon,
+      state.forecastWindowStartIdx,
+      chartMeta.visibleHours,
+      selectedGlobalIdx,
+      state.unit,
+      handleHorizonPan
+    );
+    const viewSpan = dayHeaderEl?.querySelector('.forecast-day-right span:first-child');
+    if (viewSpan) viewSpan.textContent = `${chartMeta.visibleHours}h view`;
+  }
+
   // 3. Rated Foiling Windows cards linked directly to W1/W2 markers & 10-day bar above
-  const chartStartTs = hours.length ? Date.parse(hours[0]) : 0;
-  const chartEndTs = hours.length ? Date.parse(hours[hours.length - 1]) : 0;
-
-  $('foilingWindows').innerHTML = windows.length
-    ? windows
-        .map((w, idx) => {
-          const gear = recommendGear(w.peakWindMph, w.peakGustMph);
-          const tier = classifyWindTier(w.peakWindMph, w.peakGustMph);
-          const wStartTs = Date.parse(w.start);
-          const wEndTs = Date.parse(w.end);
-          const inChart =
-            hours.length > 0 &&
-            !Number.isNaN(wStartTs) &&
-            !Number.isNaN(wEndTs) &&
-            wEndTs >= chartStartTs &&
-            wStartTs <= chartEndTs;
-          const globalStartIdx = allTimes.indexOf(w.start);
-          const globalPeakIdx = w.peakTime ? allTimes.indexOf(w.peakTime) : globalStartIdx;
-          const targetGlobalIdx = globalPeakIdx !== -1 ? globalPeakIdx : Math.max(0, globalStartIdx);
-          const sIdx = hours.indexOf(w.start);
-          const eIdx = hours.indexOf(w.end);
-          const i0 = inChart ? (sIdx !== -1 ? sIdx : 0) : -1;
-          const i1 = inChart ? (eIdx !== -1 ? eIdx : hours.length - 1) : -1;
-          const isActive = inChart && selIdx >= i0 && selIdx <= i1;
-          return `
-            <button type="button" id="window-card-${idx}" class="window-card ${isActive ? 'active' : ''}" data-window-global="${targetGlobalIdx}" data-window-idx="${idx}">
-              <div>
-                <div class="window-head">
-                  <span class="window-badge ${tier.tier} mono">W${idx + 1}</span>
-                  <span class="window-time">${escapeHtml(formatHourLabel(w.start))} → ${escapeHtml(formatHourLabel(w.end))} (${w.hours}h)</span>
+  if (skipWindows && $('foilingWindows')?.children.length) {
+    windows.forEach((w, idx) => {
+      const card = document.getElementById(`window-card-${idx}`);
+      if (!card) return;
+      const g0 = allTimes.indexOf(w.start);
+      const g1 = allTimes.indexOf(w.end);
+      const isActive = g0 !== -1 && g1 !== -1 && selectedGlobalIdx >= g0 && selectedGlobalIdx <= g1;
+      card.classList.toggle('active', isActive);
+    });
+  } else {
+    $('foilingWindows').innerHTML = windows.length
+      ? windows
+          .map((w, idx) => {
+            const gear = recommendGear(w.peakWindMph, w.peakGustMph);
+            const tier = classifyWindTier(w.peakWindMph, w.peakGustMph);
+            const globalStartIdx = allTimes.indexOf(w.start);
+            const globalEndIdx = allTimes.indexOf(w.end);
+            const globalPeakIdx = w.peakTime ? allTimes.indexOf(w.peakTime) : globalStartIdx;
+            const targetGlobalIdx = globalPeakIdx !== -1 ? globalPeakIdx : Math.max(0, globalStartIdx);
+            const isActive =
+              globalStartIdx !== -1 &&
+              globalEndIdx !== -1 &&
+              selectedGlobalIdx >= globalStartIdx &&
+              selectedGlobalIdx <= globalEndIdx;
+            return `
+              <button type="button" id="window-card-${idx}" class="window-card ${isActive ? 'active' : ''}" data-window-global="${targetGlobalIdx}" data-window-idx="${idx}">
+                <div>
+                  <div class="window-head">
+                    <span class="window-badge ${tier.tier} mono">W${idx + 1}</span>
+                    <span class="window-time">${escapeHtml(formatHourLabel(w.start))} → ${escapeHtml(formatHourLabel(w.end))} (${w.hours}h)</span>
+                  </div>
+                  <div class="window-detail">
+                    Peak ${formatSpeed(w.peakWindMph, state.unit, 0)}–${formatSpeed(w.peakGustMph, state.unit, 0)} ${unitLbl} ${degToCardinal(w.dominantDirDeg)}
+                    · <strong class="mono">${escapeHtml(gear.wingSize)}</strong> · Sail <strong class="mono">${escapeHtml(gear.windsurfSail)}</strong>
+                  </div>
                 </div>
-                <div class="window-detail">
-                  Peak ${formatSpeed(w.peakWindMph, state.unit, 0)}–${formatSpeed(w.peakGustMph, state.unit, 0)} ${unitLbl} ${degToCardinal(w.dominantDirDeg)}
-                  · <strong class="mono">${escapeHtml(gear.wingSize)}</strong> · Sail <strong class="mono">${escapeHtml(gear.windsurfSail)}</strong>
-                </div>
-              </div>
-              <span class="verdict-badge ${tier.tier}">${tier.shortLabel}</span>
-            </button>
-          `;
-        })
-        .join('')
-    : '<div class="empty-state">No 8+ mph wing/windsurf windows detected across the 10-day forecast.</div>';
+                <span class="verdict-badge ${tier.tier}">${tier.shortLabel}</span>
+              </button>
+            `;
+          })
+          .join('')
+      : '<div class="empty-state">No 8+ mph wing/windsurf windows detected across the 10-day forecast.</div>';
 
-  $('foilingWindows').querySelectorAll('[data-window-global]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const targetGlobal = Number(btn.dataset.windowGlobal);
-      if (targetGlobal >= 0 && targetGlobal < allTimes.length) {
-        // Pan the 36h window if the clicked future window is outside the current viewport
-        if (
-          targetGlobal < state.forecastWindowStartIdx ||
-          targetGlobal >= state.forecastWindowStartIdx + windowHours
-        ) {
+    $('foilingWindows').querySelectorAll('[data-window-global]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetGlobal = Number(btn.dataset.windowGlobal);
+        if (targetGlobal >= 0 && targetGlobal < allTimes.length) {
+          const curVis = Math.max(8, Math.min(allTimes.length, state.forecastVisibleHours || 24));
+          const curMaxStart = Math.max(0, allTimes.length - curVis);
           state.forecastWindowStartIdx = Math.max(
             0,
-            Math.min(maxStartIdx, targetGlobal - Math.floor(windowHours / 3))
+            Math.min(curMaxStart, targetGlobal - Math.floor(curVis / 3))
           );
+          state.selectedHourIdx = targetGlobal;
+          renderForecast({ syncChartScroll: true });
+          $('forecastChart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
-        state.selectedHourIdx = Math.max(0, Math.min(windowHours - 1, targetGlobal - state.forecastWindowStartIdx));
-        renderForecast();
-        $('forecastChart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
+      });
     });
-  });
+  }
 
-  if (!hours.length) {
+  if (!allTimes.length) {
     $('selectedHourBar').innerHTML = '<span>No hourly data available.</span>';
     $('modelMatrixWrap').innerHTML = '<div class="empty-state">Forecast matrix unavailable.</div>';
     return;
   }
 
-  const selTime = hours[selIdx];
+  const selTime = allTimes[selectedGlobalIdx];
 
   // Consensus + individual model breakdown at selected hour
   const selWinds = [];
@@ -1338,66 +1370,77 @@ function renderForecast() {
     </div>
   `;
 
-  // 3. Multi-Model Matrix Table
-  const headerCells = hours
-    .map((t, i) => {
-      const m = t.match(/T(\d{2}):/);
-      const hr = m ? Number(m[1]) : 0;
-      const lbl = hr === 0 ? '12a' : hr === 12 ? '12p' : hr > 12 ? `${hr - 12}p` : `${hr}a`;
-      const dayTag = hr === 0 || i === 0 ? `<div style="font-size:0.62rem;opacity:0.75;">${formatHourLabel(t).split(' ')[0]}</div>` : '';
-      return `<th class="${i === selIdx ? 'selected-col' : ''}" data-matrix-col="${i}">${dayTag}${lbl}</th>`;
-    })
-    .join('');
+  // 4. Multi-Model Matrix Table (36h slice anchored to current scrolled viewport; deferred until scroll settles)
+  if (!skipMatrix) {
+    const matrixLen = Math.min(36, allTimes.length);
+    let matrixStart = Math.max(0, Math.min(allTimes.length - matrixLen, state.forecastWindowStartIdx));
+    if (selectedGlobalIdx < matrixStart) matrixStart = selectedGlobalIdx;
+    else if (selectedGlobalIdx >= matrixStart + matrixLen) {
+      matrixStart = Math.max(0, Math.min(allTimes.length - matrixLen, selectedGlobalIdx - Math.floor(matrixLen / 3)));
+    }
+    const matrixHours = allTimes.slice(matrixStart, matrixStart + matrixLen);
+    const matrixSelIdx = selectedGlobalIdx - matrixStart;
 
-  const bodyRows = models
-    .map((model) => {
-      const map = new Map((model.points || []).map((p) => [p.time, p]));
-      const cells = hours
-        .map((t, i) => {
-          const pt = map.get(t);
-          if (!pt || pt.windMph == null) {
-            return `<td class="cell-wind cell-calm ${i === selIdx ? 'selected-col' : ''}" data-matrix-col="${i}">—</td>`;
-          }
-          const cTier = classifyWindTier(pt.windMph, pt.gustMph);
-          return `
-            <td class="cell-wind cell-${cTier.tier} ${i === selIdx ? 'selected-col' : ''}" data-matrix-col="${i}">
-              <div class="cell-spd mono">${formatSpeed(pt.windMph, state.unit, 0)}</div>
-              <div class="cell-gust mono">${pt.gustMph != null ? formatSpeed(pt.gustMph, state.unit, 0) : ''}</div>
-              <div>${miniArrowSvg(pt.dirDeg)}</div>
+    const headerCells = matrixHours
+      .map((t, i) => {
+        const m = t.match(/T(\d{2}):/);
+        const hr = m ? Number(m[1]) : 0;
+        const lbl = hr === 0 ? '12a' : hr === 12 ? '12p' : hr > 12 ? `${hr - 12}p` : `${hr}a`;
+        const dayTag = hr === 0 || i === 0 ? `<div style="font-size:0.62rem;opacity:0.75;">${formatHourLabel(t).split(' ')[0]}</div>` : '';
+        return `<th class="${i === matrixSelIdx ? 'selected-col' : ''}" data-matrix-col="${i}">${dayTag}${lbl}</th>`;
+      })
+      .join('');
+
+    const bodyRows = models
+      .map((model) => {
+        const map = new Map((model.points || []).map((p) => [p.time, p]));
+        const cells = matrixHours
+          .map((t, i) => {
+            const pt = map.get(t);
+            if (!pt || pt.windMph == null) {
+              return `<td class="cell-wind cell-calm ${i === matrixSelIdx ? 'selected-col' : ''}" data-matrix-col="${i}">—</td>`;
+            }
+            const cTier = classifyWindTier(pt.windMph, pt.gustMph);
+            return `
+              <td class="cell-wind cell-${cTier.tier} ${i === matrixSelIdx ? 'selected-col' : ''}" data-matrix-col="${i}">
+                <div class="cell-spd mono">${formatSpeed(pt.windMph, state.unit, 0)}</div>
+                <div class="cell-gust mono">${pt.gustMph != null ? formatSpeed(pt.gustMph, state.unit, 0) : ''}</div>
+                <div>${miniArrowSvg(pt.dirDeg)}</div>
+              </td>
+            `;
+          })
+          .join('');
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(model.shortName)}</strong>
+              <div style="font-size:0.65rem;color:var(--ink-muted);">${escapeHtml(model.resolution || '')}</div>
             </td>
-          `;
-        })
-        .join('');
-      return `
-        <tr>
-          <td>
-            <strong>${escapeHtml(model.shortName)}</strong>
-            <div style="font-size:0.65rem;color:var(--ink-muted);">${escapeHtml(model.resolution || '')}</div>
-          </td>
-          ${cells}
-        </tr>
-      `;
-    })
-    .join('');
+            ${cells}
+          </tr>
+        `;
+      })
+      .join('');
 
-  $('modelMatrixWrap').innerHTML = `
-    <table class="model-table">
-      <thead>
-        <tr>
-          <th>Model (${unitLbl})</th>
-          ${headerCells}
-        </tr>
-      </thead>
-      <tbody>${bodyRows}</tbody>
-    </table>
-  `;
+    $('modelMatrixWrap').innerHTML = `
+      <table class="model-table">
+        <thead>
+          <tr>
+            <th>Model (${unitLbl})</th>
+            ${headerCells}
+          </tr>
+        </thead>
+        <tbody>${bodyRows}</tbody>
+      </table>
+    `;
 
-  $('modelMatrixWrap').querySelectorAll('[data-matrix-col]').forEach((cell) => {
-    cell.addEventListener('click', () => {
-      state.selectedHourIdx = Number(cell.dataset.matrixCol);
-      renderForecast();
+    $('modelMatrixWrap').querySelectorAll('[data-matrix-col]').forEach((cell) => {
+      cell.addEventListener('click', () => {
+        state.selectedHourIdx = matrixStart + Number(cell.dataset.matrixCol);
+        renderForecast({ syncChartScroll: false });
+      });
     });
-  });
+  }
 
   renderSspForecastEmbed();
   updateEpinomoControls();
@@ -1952,6 +1995,7 @@ function setTab(tabName) {
     windMapCtrl.setVisible(tabName === 'now');
   }
   if (tabName === 'forecast') {
+    renderForecast({ syncChartScroll: true, skipMatrix: true, skipWindows: true });
     renderSspForecastEmbed();
   } else if (tabName === 'cams') {
     for (const cam of buildCameraList()) {

@@ -1613,10 +1613,99 @@ a:hover {
   overflow: hidden;
 }
 
+/* Larger directly scrollable/scrubbable 10-day Forecast Chart with pinned Y-axis & tier gutter */
+.fc-chart-shell {
+  --fc-chart-h: 256px;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.fc-yaxis-col {
+  flex: 0 0 auto;
+  height: var(--fc-chart-h);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.fc-yaxis-svg,
+.fc-tier-svg {
+  height: 100%;
+  width: auto;
+  display: block;
+}
+
+.fc-chart-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+  cursor: grab;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.fc-chart-scroll.is-grabbing {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fc-scroll-svg {
+  height: var(--fc-chart-h);
+  width: auto;
+  max-width: none;
+  display: block;
+}
+
+.fc-tier-col {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: var(--fc-chart-h);
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--surface) 86%, transparent) 24%,
+    color-mix(in srgb, var(--surface) 97%, transparent) 100%
+  );
+}
+
+.chart-day-divider {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  opacity: 0.72;
+}
+
+.legend-scroll-hint {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
 .wind-svg {
   width: 100%;
   height: auto;
   display: block;
+}
+
+.wind-svg.fc-scroll-svg {
+  width: auto;
+  height: var(--fc-chart-h);
 }
 
 .chart-foil-zone {
@@ -2903,6 +2992,9 @@ input[type='range'] {
   }
   .matcher-cards {
     grid-template-columns: repeat(2, 1fr);
+  }
+  .fc-chart-shell {
+    --fc-chart-h: 304px;
   }
 }
 

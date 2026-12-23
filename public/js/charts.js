@@ -128,6 +128,10 @@ export function renderConsensusHorizonBar(
     st.clampedStart = clampedStart;
     st.clampedSel = clampedSel;
     st.onPan = onPan;
+    if (!st.dragging) {
+      st.lastEmittedStart = clampedStart;
+      st.lastEmittedSel = clampedSel;
+    }
     syncHorizonSelection(container, st);
     return;
   }
@@ -236,12 +240,12 @@ export function renderConsensusHorizonBar(
     st.clampedSel = targetIdx;
     syncHorizonSelection(container, st);
 
-    const flush = () => {
+    const flush = (force = false) => {
       st.pendingRaf = null;
       if (!st.pendingTarget) return;
       const { s, t } = st.pendingTarget;
       st.pendingTarget = null;
-      if (s === st.lastEmittedStart && t === st.lastEmittedSel) return;
+      if (!force && s === st.lastEmittedStart && t === st.lastEmittedSel) return;
       st.lastEmittedStart = s;
       st.lastEmittedSel = t;
       if (typeof st.onPan === 'function') st.onPan(s, t);
@@ -253,9 +257,9 @@ export function renderConsensusHorizonBar(
         cancelAnimationFrame(st.pendingRaf);
         st.pendingRaf = null;
       }
-      flush();
+      flush(true);
     } else if (!st.pendingRaf) {
-      st.pendingRaf = requestAnimationFrame(flush);
+      st.pendingRaf = requestAnimationFrame(() => flush(false));
     }
   };
 
@@ -365,10 +369,102 @@ export function renderConsensusHorizonBar(
   }
 }
 
+const forecastChartStates = new WeakMap();
+
+function getForecastChartMetrics(container, st) {
+  const scroller = container.querySelector('.fc-chart-scroll');
+  if (!scroller) return null;
+  const svgEl = scroller.querySelector('.fc-scroll-svg');
+  const tierEl = container.querySelector('.fc-tier-col');
+  const svgHeight = svgEl?.getBoundingClientRect().height || 0;
+  const cssScale = svgHeight > 20 ? svgHeight / st.H : scroller.clientHeight > 20 ? scroller.clientHeight / st.H : 1;
+  const hourWidthCss = Math.max(4, st.pxPerHour * cssScale);
+  const tierW = tierEl?.getBoundingClientRect().width || Math.round(60 * cssScale);
+  const usableViewW = Math.max(80, scroller.clientWidth - tierW);
+  const visibleHours =
+    scroller.clientWidth > 0
+      ? Math.max(8, Math.min(st.hoursCount, Math.round(usableViewW / hourWidthCss)))
+      : null;
+  const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+  return { scroller, cssScale, hourWidthCss, usableViewW, visibleHours, maxScrollLeft };
+}
+
+function computeForecastScrollLeft(metrics, st, windowStartIdx, clampedSel) {
+  if (!metrics || metrics.maxScrollLeft <= 0) return 0;
+  if (windowStartIdx <= 0 && clampedSel <= 0) return 0;
+  let targetLeft = Math.max(0, Math.round(windowStartIdx * metrics.hourWidthCss) - (windowStartIdx > 0 ? 16 : 0));
+  const selPx = (st.padLeftInner + clampedSel * st.pxPerHour) * metrics.cssScale;
+  const leftBound = targetLeft + 14;
+  const rightBound = targetLeft + metrics.usableViewW - 22;
+  if (selPx < leftBound || selPx > rightBound) {
+    targetLeft = Math.round(selPx - metrics.usableViewW * 0.38);
+  }
+  return Math.max(0, Math.min(metrics.maxScrollLeft, targetLeft));
+}
+
+function updateForecastChartCursorInPlace(container, st) {
+  const { selectedIdx, times, activeModels, xOf, yOf, windows, hoursCount, dayBarY, axisY } = st;
+  const clampedSel = Math.max(0, Math.min(selectedIdx, hoursCount - 1));
+  const selX = xOf(clampedSel);
+  const selTime = times[clampedSel];
+
+  const cursorLine = container.querySelector('.chart-cursor-line');
+  if (cursorLine) {
+    cursorLine.setAttribute('x1', selX.toFixed(1));
+    cursorLine.setAttribute('x2', selX.toFixed(1));
+    cursorLine.setAttribute('y1', String(dayBarY));
+    cursorLine.setAttribute('y2', String(axisY));
+  }
+
+  const dotsGroup = container.querySelector('.chart-selected-dots');
+  if (dotsGroup) {
+    dotsGroup.innerHTML = activeModels
+      .map((model) => {
+        const color = MODEL_COLORS[model.key] || '#0c7c92';
+        const pt = st.modelPointMaps.get(model.key)?.get(selTime);
+        if (!pt) return '';
+        const pieces = [];
+        if (pt.gustMph != null) {
+          pieces.push(
+            `<circle cx="${selX.toFixed(1)}" cy="${yOf(pt.gustMph).toFixed(1)}" r="3.8" fill="var(--surface)" stroke="${color}" stroke-width="1.8" />`
+          );
+        }
+        if (pt.windMph != null) {
+          pieces.push(
+            `<circle cx="${selX.toFixed(1)}" cy="${yOf(pt.windMph).toFixed(1)}" r="4.6" fill="${color}" stroke="#ffffff" stroke-width="1.6" />`
+          );
+        }
+        return pieces.join('');
+      })
+      .join('');
+  }
+
+  // Keep active window highlight & chip state synchronized in-place
+  container.querySelectorAll('.chart-window-chip').forEach((chip) => {
+    const idx = Number(chip.dataset.windowIdx);
+    const meta = st.windowRanges[idx];
+    const isAct = Boolean(meta && clampedSel >= meta.i0 && clampedSel <= meta.i1);
+    chip.classList.toggle('active', isAct);
+    const bg = chip.querySelector('.chart-window-chip-bg');
+    if (bg) bg.setAttribute('opacity', isAct ? '1' : '0.9');
+  });
+  container.querySelectorAll('[data-window-hl]').forEach((el) => {
+    const idx = Number(el.dataset.windowHl);
+    const meta = st.windowRanges[idx];
+    const isAct = Boolean(meta && clampedSel >= meta.i0 && clampedSel <= meta.i1);
+    if (el.tagName.toLowerCase() === 'rect') {
+      el.setAttribute('opacity', isAct ? '0.12' : '0.05');
+    } else {
+      el.setAttribute('stroke-width', isAct ? '3.5' : '2.5');
+    }
+  });
+}
+
 /**
- * Render an interactive multi-model SVG wind line chart with horizontal wind-rating bands
- * (Foilable / Prime / Lit / Nuking), top Day/Night indicator ribbon + subtle nighttime shading,
- * vertical W1/W2 window highlights, minor 1h ticks, and dotted gust curves for all models.
+ * Render a larger, directly scrollable & scrubbable multi-model SVG wind chart with a pinned Y-axis,
+ * top sunrise/sunset Day/Night ribbon, subtle nighttime shading, unlabeled 1-hour minor ticks,
+ * horizontal wind-rating bands, linkified W1/W2 chips, and dotted gust curves for all models.
+ * Keeps its scrollable DOM persistent across selection & scroll updates for 60fps mobile/desktop fluidity.
  */
 export function renderMultiModelChart(
   container,
@@ -379,12 +475,14 @@ export function renderMultiModelChart(
   windows = [],
   onSelectWindow = null,
   timesOverride = null,
-  daily = []
+  daily = [],
+  options = null
 ) {
   if (!container) return;
   const activeModels = (models || []).filter((m) => m.points && m.points.length > 0);
   if (!activeModels.length) {
     container.innerHTML = '<div class="empty-state">Forecast data unavailable.</div>';
+    forecastChartStates.delete(container);
     return;
   }
 
@@ -393,7 +491,6 @@ export function renderMultiModelChart(
     times = timesOverride;
   } else {
     const now = Date.now();
-    // Pick longest available model for base axis so mixed 48h/240h horizons never truncate early
     const baseModel = [...activeModels].sort((a, b) => b.points.length - a.points.length)[0];
     const basePoints = baseModel.points;
     let startIdx = basePoints.findIndex((p) => Date.parse(p.time) >= now - 1800_000);
@@ -404,13 +501,53 @@ export function renderMultiModelChart(
   const hoursCount = times.length;
   if (!hoursCount) {
     container.innerHTML = '<div class="empty-state">No forecast points in selected window.</div>';
+    forecastChartStates.delete(container);
     return;
   }
 
+  const windowStartIdx = options?.windowStartIdx ?? 0;
+  const onViewportScroll = options?.onViewportScroll || null;
+  const syncScrollToWindow = Boolean(options?.syncScrollToWindow);
+
+  // Structural signature: rebuild full SVG ONLY when models, times, unit, or windows actually change
+  const sig = [
+    unit,
+    hoursCount,
+    times[0],
+    times[hoursCount - 1],
+    activeModels.map((m) => `${m.key}:${m.points.length}:${m.points[0]?.windMph ?? ''}`).join(','),
+    (windows || []).map((w) => `${w.start}-${w.end}`).join('|'),
+    (daily || []).length,
+  ].join('||');
+
+  let st = forecastChartStates.get(container);
+  if (st && st.sig === sig && container.querySelector('.fc-chart-scroll')) {
+    st.selectedIdx = selectedIndex;
+    st.onSelectHour = onSelectHour;
+    st.onSelectWindow = onSelectWindow;
+    st.onViewportScroll = onViewportScroll;
+    updateForecastChartCursorInPlace(container, st);
+
+    const metrics = getForecastChartMetrics(container, st);
+    if (syncScrollToWindow && !st.userScrolling && !st.dragging && metrics) {
+      const clamped = Math.max(0, Math.min(selectedIndex, st.hoursCount - 1));
+      const targetLeft = computeForecastScrollLeft(metrics, st, windowStartIdx, clamped);
+      if (Math.abs(metrics.scroller.scrollLeft - targetLeft) > 3) {
+        st.programmaticScrollUntil = performance.now() + 180;
+        metrics.scroller.scrollLeft = targetLeft;
+      }
+    }
+    return metrics?.visibleHours ? { visibleHours: metrics.visibleHours } : null;
+  }
+
   let maxMph = 18;
+  const modelPointMaps = new Map();
   for (const model of activeModels) {
+    const map = new Map();
+    for (const pt of model.points) map.set(pt.time, pt);
+    modelPointMaps.set(model.key, map);
     for (const t of times) {
-      const pt = model.points.find((p) => p.time === t);
+      const pt = map.get(t);
       if (!pt) continue;
       if (pt.windMph != null) maxMph = Math.max(maxMph, pt.windMph);
       if (pt.gustMph != null) maxMph = Math.max(maxMph, pt.gustMph);
@@ -418,18 +555,22 @@ export function renderMultiModelChart(
   }
   maxMph = Math.ceil((maxMph + 3) / 5) * 5;
 
-  const W = 720;
-  const H = 266;
-  const padL = 38;
-  const padR = 56;
-  const padT = 38;
-  const padB = 38;
-  const plotW = W - padL - padR;
+  const H = 282;
+  const padT = 40;
+  const padB = 42;
   const plotH = H - padT - padB;
-  const dayBarY = padT - 13;
-  const dayBarH = 10;
+  const dayBarY = padT - 14;
+  const dayBarH = 11;
+  const axisY = padT + plotH;
 
-  const xOf = (i) => padL + (hoursCount > 1 ? (i / (hoursCount - 1)) * plotW : plotW / 2);
+  // Generous per-hour horizontal spacing so full 10-day chart is comfortably scrollable & finger-friendly
+  const pxPerHour = hoursCount > 48 ? 20 : Math.max(20, Math.round(640 / Math.max(1, hoursCount - 1)));
+  const padLeftInner = 22; // Keeps initial day label ("Wed 23") cleanly clear of left axis border
+  const padRightInner = 70; // Keeps trailing hours clear of pinned right tier gutter
+  const plotW = Math.max(320, (hoursCount - 1) * pxPerHour);
+  const totalW = padLeftInner + plotW + padRightInner;
+
+  const xOf = (i) => padLeftInner + (hoursCount > 1 ? i * pxPerHour : plotW / 2);
   const yOf = (mph) => padT + plotH - (Math.min(mph, maxMph) / maxMph) * plotH;
 
   // Day / Night indicator ribbon along the top of the plot + subtle nighttime plot shading
@@ -437,7 +578,7 @@ export function renderMultiModelChart(
   const nightShadeSvg = daylight.spans
     .filter((sp) => !sp.isDay)
     .map((sp) => {
-      const x0 = padL + sp.startFrac * plotW;
+      const x0 = padLeftInner + sp.startFrac * plotW;
       const w = Math.max(0, (sp.endFrac - sp.startFrac) * plotW);
       if (w < 1) return '';
       return `<rect x="${x0.toFixed(1)}" y="${padT}" width="${w.toFixed(1)}" height="${plotH}" class="chart-night-shade" />`;
@@ -446,7 +587,7 @@ export function renderMultiModelChart(
 
   const dayNightRibbonSvg = daylight.spans
     .map((sp) => {
-      const x0 = padL + sp.startFrac * plotW;
+      const x0 = padLeftInner + sp.startFrac * plotW;
       const w = Math.max(0, (sp.endFrac - sp.startFrac) * plotW);
       if (w < 0.8) return '';
       const midX = x0 + w / 2;
@@ -458,14 +599,14 @@ export function renderMultiModelChart(
         <rect x="${x0.toFixed(1)}" y="${dayBarY}" width="${w.toFixed(1)}" height="${dayBarH}" class="${cls}" />
         ${
           showGlyph
-            ? `<text x="${midX.toFixed(1)}" y="${(dayBarY + dayBarH - 1.5).toFixed(1)}" text-anchor="middle" class="${glyphCls}">${glyph}</text>`
+            ? `<text x="${midX.toFixed(1)}" y="${(dayBarY + dayBarH - 1.8).toFixed(1)}" text-anchor="middle" class="${glyphCls}">${glyph}</text>`
             : ''
         }
       `;
     })
     .join('');
 
-  // Horizontal wind-rating zone bands matching the table/window tiers, with labels in the right gutter
+  // Horizontal wind-rating zone bands across the full scrollable width
   const ratingBandsSvg = TIER_BANDS.map((band) => {
     if (band.min >= maxMph) return '';
     const topMph = Math.min(band.max, maxMph);
@@ -473,25 +614,29 @@ export function renderMultiModelChart(
     const yBot = yOf(band.min);
     const h = Math.max(0, yBot - yTop);
     if (h < 2) return '';
-    const showLabel = h >= 13;
-    const midY = (yTop + yBot) / 2 + 3;
-    return `
-      <rect x="${padL}" y="${yTop.toFixed(1)}" width="${plotW}" height="${h.toFixed(1)}" fill="${band.fill}" opacity="${band.opacity}" />
-      ${
-        showLabel
-          ? `<text x="${(W - padR + 6).toFixed(1)}" y="${midY.toFixed(1)}" text-anchor="start" fill="${band.fill}" class="chart-tier-label">${band.label}</text>`
-          : ''
-      }
-    `;
+    return `<rect x="${padLeftInner}" y="${yTop.toFixed(1)}" width="${plotW}" height="${h.toFixed(1)}" fill="${band.fill}" opacity="${band.opacity}" />`;
+  }).join('');
+
+  // Pinned right-edge tier labels SVG (stays visible while scrolling horizontally across all 10 days)
+  const tierLabelsSvg = TIER_BANDS.map((band) => {
+    if (band.min >= maxMph) return '';
+    const topMph = Math.min(band.max, maxMph);
+    const yTop = yOf(topMph);
+    const yBot = yOf(band.min);
+    const h = Math.max(0, yBot - yTop);
+    if (h < 13) return '';
+    const midY = (yTop + yBot) / 2 + 3.5;
+    return `<text x="6" y="${midY.toFixed(1)}" text-anchor="start" fill="${band.fill}" class="chart-tier-label">${band.label}</text>`;
   }).join('');
 
   const clampedSel = Math.max(0, Math.min(selectedIndex, hoursCount - 1));
   const chartStartTs = Date.parse(times[0]);
   const chartEndTs = Date.parse(times[hoursCount - 1]);
 
-  // Vertical highlight brackets + clickable W1/W2 chips linked to the windows section below
+  // Vertical highlight brackets + clickable W1/W2..W8 chips across full scrollable horizon
   const windowHighlightsList = [];
   const windowChipsList = [];
+  const windowRanges = [];
   (windows || []).forEach((win, idx) => {
     const wStartTs = Date.parse(win.start);
     const wEndTs = Date.parse(win.end);
@@ -502,28 +647,27 @@ export function renderMultiModelChart(
     const i0 = sIdx !== -1 ? sIdx : 0;
     const i1 = eIdx !== -1 ? eIdx : hoursCount - 1;
     if (i1 < i0) return;
+    windowRanges[idx] = { i0, i1 };
     const x0 = xOf(i0);
-    const x1 = Math.max(x0 + 14, xOf(i1));
+    const x1 = Math.max(x0 + 18, xOf(i1));
     const winTier = classifyWindTier(win.peakWindMph, win.peakGustMph);
     const col = TIER_HEX[winTier.tier] || '#0f9d8a';
-    const midX = Math.max(padL + 18, Math.min(W - padR - 18, (x0 + x1) / 2));
+    const midX = Math.max(padLeftInner + 20, Math.min(padLeftInner + plotW - 20, (x0 + x1) / 2));
     const isActive = clampedSel >= i0 && clampedSel <= i1;
 
     windowHighlightsList.push(`
-      <rect x="${x0.toFixed(1)}" y="${padT}" width="${(x1 - x0).toFixed(1)}" height="${plotH}" fill="${col}" opacity="${isActive ? '0.11' : '0.05'}" />
-      <line x1="${x0.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT}" stroke="${col}" stroke-width="${isActive ? '3.5' : '2.5'}" stroke-linecap="round" />
+      <rect data-window-hl="${idx}" x="${x0.toFixed(1)}" y="${padT}" width="${(x1 - x0).toFixed(1)}" height="${plotH}" fill="${col}" opacity="${isActive ? '0.12' : '0.05'}" />
+      <line data-window-hl="${idx}" x1="${x0.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT}" stroke="${col}" stroke-width="${isActive ? '3.5' : '2.5'}" stroke-linecap="round" />
     `);
 
     windowChipsList.push(`
       <a href="#window-card-${idx}" class="chart-window-chip ${isActive ? 'active' : ''}" data-window-idx="${idx}" tabindex="0" aria-label="Jump to foiling window W${idx + 1} details below">
         <title>Jump to W${idx + 1} details below</title>
-        <rect x="${(midX - 18).toFixed(1)}" y="4" width="36" height="16" rx="8" fill="${col}" opacity="${isActive ? '1' : '0.9'}" class="chart-window-chip-bg" />
-        <text x="${midX.toFixed(1)}" y="15" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" font-family="var(--font-mono)">W${idx + 1}↓</text>
+        <rect x="${(midX - 19).toFixed(1)}" y="4" width="38" height="17" rx="8.5" fill="${col}" opacity="${isActive ? '1' : '0.9'}" class="chart-window-chip-bg" />
+        <text x="${midX.toFixed(1)}" y="15.5" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700" font-family="var(--font-mono)">W${idx + 1}↓</text>
       </a>
     `);
   });
-  const windowHighlightsSvg = windowHighlightsList.join('');
-  const windowChipsSvg = windowChipsList.join('');
 
   const yTicks = [];
   const step = maxMph <= 25 ? 5 : 10;
@@ -539,78 +683,66 @@ export function renderMultiModelChart(
 
   const modelPaths = activeModels.map((model) => {
     const color = MODEL_COLORS[model.key] || '#0c7c92';
-    const byTime = new Map(model.points.map((p) => [p.time, p]));
+    const byTime = modelPointMaps.get(model.key);
     const coords = [];
     for (let i = 0; i < times.length; i++) {
-      const pt = byTime.get(times[i]);
+      const pt = byTime?.get(times[i]);
       if (pt && pt.windMph != null) {
         coords.push(`${xOf(i).toFixed(1)},${yOf(pt.windMph).toFixed(1)}`);
       }
     }
     if (coords.length < 2) return '';
-    return `<polyline fill="none" stroke="${color}" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="${coords.join(' ')}" />`;
+    return `<polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${coords.join(' ')}" />`;
   });
 
   // Dotted gust lines for every active forecast model
   const gustPaths = activeModels.map((model) => {
     const color = MODEL_COLORS[model.key] || '#0c7c92';
-    const byTime = new Map(model.points.map((p) => [p.time, p]));
+    const byTime = modelPointMaps.get(model.key);
     const coords = [];
     for (let i = 0; i < times.length; i++) {
-      const pt = byTime.get(times[i]);
+      const pt = byTime?.get(times[i]);
       if (pt && pt.gustMph != null) {
         coords.push(`${xOf(i).toFixed(1)},${yOf(pt.gustMph).toFixed(1)}`);
       }
     }
     if (coords.length < 2) return '';
-    return `<polyline fill="none" stroke="${color}" stroke-width="1.35" stroke-dasharray="2 3.5" stroke-linecap="round" opacity="0.62" points="${coords.join(' ')}" />`;
+    return `<polyline fill="none" stroke="${color}" stroke-width="1.45" stroke-dasharray="2 3.5" stroke-linecap="round" opacity="0.62" points="${coords.join(' ')}" />`;
   });
 
-  const selX = xOf(clampedSel);
-  const selTime = times[clampedSel];
-
-  // Selected-hour point markers for each visible model (solid = avg, hollow = gust)
-  const selectedDots = activeModels.map((model) => {
-    const color = MODEL_COLORS[model.key] || '#0c7c92';
-    const pt = model.points.find((p) => p.time === selTime);
-    if (!pt) return '';
-    const pieces = [];
-    if (pt.gustMph != null) {
-      pieces.push(
-        `<circle cx="${selX.toFixed(1)}" cy="${yOf(pt.gustMph).toFixed(1)}" r="3.2" fill="var(--surface)" stroke="${color}" stroke-width="1.6" />`
-      );
-    }
-    if (pt.windMph != null) {
-      pieces.push(
-        `<circle cx="${selX.toFixed(1)}" cy="${yOf(pt.windMph).toFixed(1)}" r="4" fill="${color}" stroke="#ffffff" stroke-width="1.4" />`
-      );
-    }
-    return pieces.join('');
-  });
-
-  // Major 4-hour labeled ticks + minor unlabeled 1-hour ticks along the X-axis baseline
-  const axisY = padT + plotH;
+  // Clock-aligned 4-hour labeled ticks (12a/4a/8a/12p/4p/8p) + minor 1-hour ticks + midnight dividers
   const xTickMarks = [];
   const xTicks = [];
+  const dayDividers = [];
   let lastDayTagged = '';
   for (let i = 0; i < hoursCount; i++) {
     const x = xOf(i).toFixed(1);
-    const isMajor = i % 4 === 0;
+    const t = times[i];
+    const dateKey = String(t).slice(0, 10);
+    const hrMatch = String(t).match(/T(\d{2}):/);
+    const hr = hrMatch ? Number(hrMatch[1]) : i % 24;
+    const isMidnight = i > 0 && hr === 0;
+    const nextMajorDelta = hr % 4 === 0 ? 0 : 4 - (hr % 4);
+    const isStartMajor = i === 0 && nextMajorDelta >= 2;
+    const isMajor = hr % 4 === 0 || isStartMajor;
+    if (isMidnight) {
+      dayDividers.push(
+        `<line x1="${x}" y1="${padT}" x2="${x}" y2="${axisY}" class="chart-day-divider" />`
+      );
+    }
     if (isMajor) {
       xTickMarks.push(
-        `<line x1="${x}" y1="${axisY}" x2="${x}" y2="${axisY + 6}" class="chart-tick-major" />`
+        `<line x1="${x}" y1="${axisY}" x2="${x}" y2="${axisY + 6.5}" class="chart-tick-major" />`
       );
-      const t = times[i];
       const lbl = formatHourShort(t);
-      const dateKey = String(t).slice(0, 10);
-      const showDay = i === 0 || dateKey !== lastDayTagged;
-      lastDayTagged = dateKey;
+      const showDay = dateKey !== lastDayTagged && (isMidnight || lastDayTagged === '');
+      if (showDay) lastDayTagged = dateKey;
       xTicks.push(
-        `<text x="${x}" y="${H - 16}" text-anchor="middle" class="chart-axis-text">${lbl}</text>`
+        `<text x="${x}" y="${H - 18}" text-anchor="middle" class="chart-axis-text">${lbl}</text>`
       );
       if (showDay) {
         xTicks.push(
-          `<text x="${x}" y="${H - 3}" text-anchor="middle" class="chart-axis-day">${formatDayShortFromIso(t)}</text>`
+          `<text x="${x}" y="${H - 4}" text-anchor="middle" class="chart-axis-day">${formatDayShortFromIso(t)}</text>`
         );
       }
     } else {
@@ -620,64 +752,86 @@ export function renderMultiModelChart(
     }
   }
 
-  const colW = plotW / Math.max(1, hoursCount);
+  const colW = pxPerHour;
   const hitRects = times.map((t, i) => {
     const x = xOf(i) - colW / 2;
-    return `<rect x="${Math.max(padL, x).toFixed(1)}" y="${dayBarY}" width="${colW.toFixed(1)}" height="${plotH + (padT - dayBarY)}" fill="transparent" class="chart-hit" data-hour-idx="${i}" />`;
+    return `<rect x="${Math.max(padLeftInner, x).toFixed(1)}" y="${dayBarY}" width="${colW.toFixed(1)}" height="${plotH + (padT - dayBarY)}" fill="transparent" class="chart-hit" data-hour-idx="${i}" />`;
   });
 
-  container.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" class="wind-svg" role="img" aria-label="Multi-model wind and gust forecast chart with daylight indicator and wind rating zones">
-      <defs>
-        <clipPath id="fcDayRibbonClip">
-          <rect x="${padL}" y="${dayBarY}" width="${plotW}" height="${dayBarH}" rx="4" />
-        </clipPath>
-      </defs>
-      <!-- Subtle nighttime shading behind plot -->
-      ${nightShadeSvg}
-      <!-- Rating tier horizontal bands -->
-      ${ratingBandsSvg}
-      <!-- Window vertical highlights matching Foiling Windows table -->
-      ${windowHighlightsSvg}
-      <!-- Top Day / Night visual ribbon -->
-      <g clip-path="url(#fcDayRibbonClip)" class="chart-daynight-ribbon" aria-label="Daylight and nighttime periods">
-        ${dayNightRibbonSvg}
-      </g>
-      <text x="${(W - padR + 6).toFixed(1)}" y="${(dayBarY + dayBarH - 1.5).toFixed(1)}" text-anchor="start" class="chart-daynight-lbl">☀/☾</text>
-      <!-- Horizontal gridlines -->
+  const yAxisW = 46;
+  const tierGutterW = 60;
+  const yAxisSvg = `
+    <svg width="${yAxisW}" height="${H}" viewBox="0 0 ${yAxisW} ${H}" class="fc-yaxis-svg" style="aspect-ratio:${yAxisW} / ${H};" aria-hidden="true">
+      <text x="${yAxisW - 7}" y="15" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
       ${yTicks
         .map((v) => {
           const y = yOf(v).toFixed(1);
-          const lbl = formatSpeed(v, unit);
-          return `
-            <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-grid-line" />
-            <text x="${padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" class="chart-axis-text">${lbl}</text>
-          `;
+          return `<text x="${yAxisW - 7}" y="${Number(y) + 3.5}" text-anchor="end" class="chart-axis-text">${formatSpeed(v, unit)}</text>`;
         })
         .join('')}
-      <!-- X axis baseline & hourly ticks (major 4h + minor 1h) -->
-      <line x1="${padL}" y1="${axisY}" x2="${W - padR}" y2="${axisY}" class="chart-axis-line" />
-      ${xTickMarks.join('')}
-      <!-- 8 mph wingfoiling baseline -->
-      <line x1="${padL}" y1="${baselineY.toFixed(1)}" x2="${W - padR}" y2="${baselineY.toFixed(1)}" class="chart-baseline-line" />
-      <text x="${padL + 6}" y="${(baselineY + 12).toFixed(1)}" text-anchor="start" class="chart-baseline-label">${baselineLabel}</text>
-      <!-- Selected hour indicator -->
-      <line x1="${selX.toFixed(1)}" y1="${dayBarY}" x2="${selX.toFixed(1)}" y2="${H - padB}" class="chart-cursor-line" />
-      <!-- Dotted gust curves for all models -->
-      ${gustPaths.join('')}
-      <!-- Solid sustained wind curves -->
-      ${modelPaths.join('')}
-      <!-- Selected hour markers for each active model -->
-      ${selectedDots.join('')}
-      <!-- X axis labels -->
-      ${xTicks.join('')}
-      <!-- Unit corner label -->
-      <text x="${padL - 8}" y="15" text-anchor="end" class="chart-unit-text">${formatUnitLabel(unit)}</text>
-      <!-- Interactive hit columns -->
-      ${hitRects.join('')}
-      <!-- Linkified W1/W2 window chips on top so clicks always hit them -->
-      ${windowChipsSvg}
     </svg>
+  `;
+
+  const tierGutterSvg = `
+    <svg width="${tierGutterW}" height="${H}" viewBox="0 0 ${tierGutterW} ${H}" class="fc-tier-svg" style="aspect-ratio:${tierGutterW} / ${H};" aria-hidden="true">
+      <text x="6" y="${(dayBarY + dayBarH - 1.8).toFixed(1)}" text-anchor="start" class="chart-daynight-lbl">☀/☾</text>
+      ${tierLabelsSvg}
+    </svg>
+  `;
+
+  container.innerHTML = `
+    <div class="fc-chart-shell">
+      <div class="fc-yaxis-col">${yAxisSvg}</div>
+      <div class="fc-chart-scroll" role="region" aria-label="Scrollable multi-day wind forecast chart">
+        <svg width="${totalW}" height="${H}" viewBox="0 0 ${totalW} ${H}" class="wind-svg fc-scroll-svg" style="aspect-ratio:${totalW} / ${H};" role="img" aria-label="Multi-model wind and gust forecast chart with daylight indicator and wind rating zones">
+          <defs>
+            <clipPath id="fcDayRibbonClip">
+              <rect x="${padLeftInner}" y="${dayBarY}" width="${plotW}" height="${dayBarH}" rx="4" />
+            </clipPath>
+          </defs>
+          <!-- Subtle nighttime shading behind plot -->
+          ${nightShadeSvg}
+          <!-- Rating tier horizontal bands -->
+          ${ratingBandsSvg}
+          <!-- Day boundary vertical dividers -->
+          ${dayDividers.join('')}
+          <!-- Window vertical highlights matching Foiling Windows table -->
+          ${windowHighlightsList.join('')}
+          <!-- Top Day / Night visual ribbon -->
+          <g clip-path="url(#fcDayRibbonClip)" class="chart-daynight-ribbon" aria-label="Daylight and nighttime periods">
+            ${dayNightRibbonSvg}
+          </g>
+          <!-- Horizontal gridlines -->
+          ${yTicks
+            .map((v) => {
+              const y = yOf(v).toFixed(1);
+              return `<line x1="${padLeftInner}" y1="${y}" x2="${padLeftInner + plotW}" y2="${y}" class="chart-grid-line" />`;
+            })
+            .join('')}
+          <!-- X axis baseline & hourly ticks (major 4h + minor 1h) -->
+          <line x1="${padLeftInner}" y1="${axisY}" x2="${padLeftInner + plotW}" y2="${axisY}" class="chart-axis-line" />
+          ${xTickMarks.join('')}
+          <!-- 8 mph wingfoiling baseline -->
+          <line x1="${padLeftInner}" y1="${baselineY.toFixed(1)}" x2="${padLeftInner + plotW}" y2="${baselineY.toFixed(1)}" class="chart-baseline-line" />
+          <text x="${padLeftInner + 8}" y="${(baselineY + 13).toFixed(1)}" text-anchor="start" class="chart-baseline-label">${baselineLabel}</text>
+          <!-- Selected hour indicator -->
+          <line x1="0" y1="${dayBarY}" x2="0" y2="${axisY}" class="chart-cursor-line" />
+          <!-- Dotted gust curves for all models -->
+          ${gustPaths.join('')}
+          <!-- Solid sustained wind curves -->
+          ${modelPaths.join('')}
+          <!-- Selected hour markers for each active model -->
+          <g class="chart-selected-dots"></g>
+          <!-- X axis labels -->
+          ${xTicks.join('')}
+          <!-- Interactive hit columns -->
+          ${hitRects.join('')}
+          <!-- Linkified W1/W2 window chips on top so clicks always hit them -->
+          ${windowChipsList.join('')}
+        </svg>
+      </div>
+      <div class="fc-tier-col" aria-hidden="true">${tierGutterSvg}</div>
+    </div>
     <div class="chart-legend">
       ${activeModels
         .map(
@@ -700,30 +854,179 @@ export function renderMultiModelChart(
         <span class="legend-night-swatch"></span>
         <span>☾ Night</span>
       </span>
+      <span class="legend-item legend-scroll-hint">↔ Swipe or drag graph to scroll</span>
     </div>
   `;
 
-  if (typeof onSelectHour === 'function') {
-    container.querySelectorAll('.chart-hit').forEach((rect) => {
-      rect.addEventListener('click', () => {
-        onSelectHour(Number(rect.dataset.hourIdx));
-      });
+  st = {
+    sig,
+    H,
+    dayBarY,
+    axisY,
+    pxPerHour,
+    padLeftInner,
+    hoursCount,
+    times,
+    activeModels,
+    modelPointMaps,
+    windows,
+    windowRanges,
+    selectedIdx: clampedSel,
+    xOf,
+    yOf,
+    onSelectHour,
+    onSelectWindow,
+    onViewportScroll,
+    dragging: false,
+    userScrolling: false,
+    programmaticScrollUntil: 0,
+    lastScrolledStart: -1,
+    lastScrolledFocus: -1,
+    scrollRaf: null,
+    scrollIdleTimer: null,
+    suppressClickUntil: 0,
+  };
+  forecastChartStates.set(container, st);
+  updateForecastChartCursorInPlace(container, st);
+
+  const initMetrics = getForecastChartMetrics(container, st);
+  const scroller = initMetrics?.scroller || container.querySelector('.fc-chart-scroll');
+  if (scroller) {
+    // Position initial viewport at requested windowStartIdx / selectedIdx
+    if ((windowStartIdx > 0 || clampedSel > 0) && initMetrics && initMetrics.maxScrollLeft > 0) {
+      const targetLeft = computeForecastScrollLeft(initMetrics, st, windowStartIdx, clampedSel);
+      if (targetLeft > 0) {
+        st.programmaticScrollUntil = performance.now() + 180;
+        scroller.scrollLeft = targetLeft;
+      }
+    }
+
+    // Sync direct horizontal scroll (touch swipe, trackpad, scrollbar, mouse drag) back to consensus bar & readout
+    const emitScrollSync = (settled = false) => {
+      if (performance.now() < st.programmaticScrollUntil) return;
+      const metrics = getForecastChartMetrics(container, st);
+      if (!metrics || metrics.scroller.clientWidth <= 0) return;
+      const visibleHours = metrics.visibleHours || 24;
+      const newStart = Math.max(
+        0,
+        Math.min(st.hoursCount - 1, Math.round(scroller.scrollLeft / metrics.hourWidthCss))
+      );
+      const scrollFrac =
+        metrics.maxScrollLeft > 0
+          ? Math.max(0, Math.min(1, scroller.scrollLeft / metrics.maxScrollLeft))
+          : 0;
+      const focusIdx =
+        metrics.maxScrollLeft > 0
+          ? Math.round(scrollFrac * (st.hoursCount - 1))
+          : st.selectedIdx;
+      if (!settled && newStart === st.lastScrolledStart && focusIdx === st.lastScrolledFocus) return;
+      st.lastScrolledStart = newStart;
+      st.lastScrolledFocus = focusIdx;
+      st.selectedIdx = focusIdx;
+      updateForecastChartCursorInPlace(container, st);
+      if (typeof st.onViewportScroll === 'function') {
+        st.onViewportScroll(newStart, focusIdx, visibleHours, settled);
+      }
+    };
+
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        if (performance.now() < st.programmaticScrollUntil) return;
+        st.userScrolling = true;
+        if (!st.scrollRaf) {
+          st.scrollRaf = requestAnimationFrame(() => {
+            st.scrollRaf = null;
+            emitScrollSync(false);
+          });
+        }
+        if (st.scrollIdleTimer) clearTimeout(st.scrollIdleTimer);
+        st.scrollIdleTimer = setTimeout(() => {
+          st.userScrolling = false;
+          emitScrollSync(true);
+        }, 120);
+      },
+      { passive: true }
+    );
+
+    // Desktop mouse drag-to-scroll directly on the chart (touch uses native momentum scroll!)
+    let dragStartX = 0;
+    let dragStartLeft = 0;
+    let movedPx = 0;
+    scroller.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      if (e.target.closest('.chart-window-chip')) return;
+      st.dragging = true;
+      dragStartX = e.clientX;
+      dragStartLeft = scroller.scrollLeft;
+      movedPx = 0;
+      scroller.classList.add('is-grabbing');
+      try {
+        scroller.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore synthetic events without active pointerId
+      }
+    });
+    scroller.addEventListener('pointermove', (e) => {
+      if (!st.dragging) return;
+      const dx = e.clientX - dragStartX;
+      movedPx = Math.max(movedPx, Math.abs(dx));
+      if (movedPx > 4) {
+        scroller.scrollLeft = Math.max(0, dragStartLeft - dx);
+      }
+    });
+    const endMouseDrag = (e) => {
+      if (!st.dragging) return;
+      st.dragging = false;
+      scroller.classList.remove('is-grabbing');
+      if (movedPx > 5) {
+        st.suppressClickUntil = performance.now() + 180;
+        emitScrollSync(true);
+      }
+      try {
+        if (e?.pointerId != null) scroller.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    };
+    scroller.addEventListener('pointerup', endMouseDrag);
+    scroller.addEventListener('pointercancel', endMouseDrag);
+
+    // Tap / click any hour column to inspect exact model values
+    scroller.addEventListener('click', (e) => {
+      if (performance.now() < st.suppressClickUntil) return;
+      const chip = e.target.closest('.chart-window-chip');
+      if (chip) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof st.onSelectWindow === 'function') {
+          st.onSelectWindow(Number(chip.dataset.windowIdx));
+        }
+        return;
+      }
+      const hit = e.target.closest('.chart-hit');
+      if (hit && typeof st.onSelectHour === 'function') {
+        const idx = Number(hit.dataset.hourIdx);
+        st.selectedIdx = idx;
+        updateForecastChartCursorInPlace(container, st);
+        st.onSelectHour(idx);
+      }
     });
   }
 
-  if (typeof onSelectWindow === 'function') {
-    container.querySelectorAll('.chart-window-chip').forEach((chip) => {
-      const trigger = (e) => {
+  container.querySelectorAll('.chart-window-chip').forEach((chip) => {
+    chip.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         e.stopPropagation();
-        onSelectWindow(Number(chip.dataset.windowIdx));
-      };
-      chip.addEventListener('click', trigger);
-      chip.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') trigger(e);
-      });
+        if (typeof st.onSelectWindow === 'function') {
+          st.onSelectWindow(Number(chip.dataset.windowIdx));
+        }
+      }
     });
-  }
+  });
+
+  return initMetrics?.visibleHours ? { visibleHours: initMetrics.visibleHours } : null;
 }
 
 /**
