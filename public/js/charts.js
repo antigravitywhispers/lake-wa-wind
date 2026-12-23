@@ -533,7 +533,8 @@ export function renderMultiModelChart(
       const clamped = Math.max(0, Math.min(selectedIndex, st.hoursCount - 1));
       const targetLeft = computeForecastScrollLeft(metrics, st, windowStartIdx, clamped);
       if (Math.abs(metrics.scroller.scrollLeft - targetLeft) > 3) {
-        st.programmaticScrollUntil = performance.now() + 180;
+        st.expectedProgrammaticLeft = targetLeft;
+        st.programmaticScrollUntil = performance.now() + 140;
         metrics.scroller.scrollLeft = targetLeft;
       }
     }
@@ -879,6 +880,7 @@ export function renderMultiModelChart(
     onViewportScroll,
     dragging: false,
     userScrolling: false,
+    expectedProgrammaticLeft: null,
     programmaticScrollUntil: 0,
     lastScrolledStart: -1,
     lastScrolledFocus: -1,
@@ -896,14 +898,29 @@ export function renderMultiModelChart(
     if ((windowStartIdx > 0 || clampedSel > 0) && initMetrics && initMetrics.maxScrollLeft > 0) {
       const targetLeft = computeForecastScrollLeft(initMetrics, st, windowStartIdx, clampedSel);
       if (targetLeft > 0) {
-        st.programmaticScrollUntil = performance.now() + 180;
+        st.expectedProgrammaticLeft = targetLeft;
+        st.programmaticScrollUntil = performance.now() + 140;
         scroller.scrollLeft = targetLeft;
       }
     }
 
+    const isProgrammaticEcho = () => {
+      if (st.expectedProgrammaticLeft == null) return false;
+      if (performance.now() >= st.programmaticScrollUntil) {
+        st.expectedProgrammaticLeft = null;
+        return false;
+      }
+      if (Math.abs(scroller.scrollLeft - st.expectedProgrammaticLeft) <= 4) {
+        return true;
+      }
+      // User already scrolled away from programmatic target — clear guard immediately!
+      st.expectedProgrammaticLeft = null;
+      return false;
+    };
+
     // Sync direct horizontal scroll (touch swipe, trackpad, scrollbar, mouse drag) back to consensus bar & readout
     const emitScrollSync = (settled = false) => {
-      if (performance.now() < st.programmaticScrollUntil) return;
+      if (isProgrammaticEcho()) return;
       const metrics = getForecastChartMetrics(container, st);
       if (!metrics || metrics.scroller.clientWidth <= 0) return;
       const visibleHours = metrics.visibleHours || 24;
@@ -932,7 +949,7 @@ export function renderMultiModelChart(
     scroller.addEventListener(
       'scroll',
       () => {
-        if (performance.now() < st.programmaticScrollUntil) return;
+        if (isProgrammaticEcho()) return;
         st.userScrolling = true;
         if (!st.scrollRaf) {
           st.scrollRaf = requestAnimationFrame(() => {
